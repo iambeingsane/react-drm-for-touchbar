@@ -1,5 +1,6 @@
 import React from 'react';
-import { Box, Text, Button } from 'react-drm';
+import { Box, Text } from 'react-drm';
+import { GlassButton } from '@/components/GlassButton';
 import type { LayerConfig } from '@/lib/routes/loadRoutes';
 
 export const layerConfig: LayerConfig = { animation: 'fade' };
@@ -19,7 +20,6 @@ const DIM      = SELECTED_THEME.textPrimary;
 const DISABLED =SELECTED_THEME.textDisabled;
 const DEL_CLR  = SELECTED_THEME.error;
 
-const BTN_W  = 56;
 const CHIP_W = 140;
 
 export default function DolphinPanel({ width, height }: { width: number; height: number }) {
@@ -36,23 +36,6 @@ export default function DolphinPanel({ width, height }: { width: number; height:
           Dolphin — waiting for D-Bus…
         </Text>
       </Box>
-    );
-  }
-
-  function Btn({ onClick, enabled = true, children, id }: { onClick: () => void; enabled?: boolean; children: React.ReactNode; id: string }) {
-    return (
-      <Button
-        // Page-qualified identity (dolphin.back, …) for editors.
-        id={id}
-        // width={BTN_W}
-        
-        color={SELECTED_THEME.surface}
-        activeColor={ SELECTED_THEME.surfaceVariant}
-        style={{flex:1, alignItems: 'center', justifyContent: 'center', borderRadius: 10  , borderColor:SELECTED_THEME.border , borderWidth:SELECTED_THEME.borderWidth}}
-        onClick={enabled ? onClick : () => {}}
-      >
-        {children}
-      </Button>
     );
   }
 
@@ -83,9 +66,10 @@ export default function DolphinPanel({ width, height }: { width: number; height:
             {order.map(id => {
               const b = BUTTONS[id];
               return b ? (
-                <Btn key={id} id={leftButtonId('dolphin', id)} onClick={() => trigger(b.action)} enabled={b.enabled}>
+                <GlassButton key={id} id={leftButtonId('dolphin', id)} style={{ flex: 1 }}
+                  onClick={b.enabled === false ? undefined : () => trigger(b.action)}>
                   <b.Icon style={{ width: ICON_SZ, height: ICON_SZ }} fill={b.fill} stroke="none" />
-                </Btn>
+                </GlassButton>
               ) : null;
             })}
             <Sep />
@@ -95,17 +79,14 @@ export default function DolphinPanel({ width, height }: { width: number; height:
 
       {/* Quick places from KDE's Places sidebar */}
       {places.map(p => (
-        <Button
+        <GlassButton
           key={p.path}
           width={CHIP_W}
-          color={SELECTED_THEME.surface}
-          activeColor={SELECTED_THEME.surfaceVariant}
-          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 8 , borderWidth:SELECTED_THEME.borderWidth , borderColor:SELECTED_THEME.border}}
           onClick={() => openDir(p.path)}
         >
           <MdFolder style={{ width: 18, height: 18 }} fill={SELECTED_THEME.primary} stroke="none" />
           <Text color={SELECTED_THEME.textPrimary} fontSize={13}>{p.title}</Text>
-        </Button>
+        </GlassButton>
       ))}
 
     </Box>

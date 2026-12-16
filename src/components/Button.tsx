@@ -19,6 +19,8 @@ export interface ButtonGestureOptions {
   height?: number;
   /** Extra pixels to expand the tap hit area on each side. */
   hitSlop?: number;
+  id?: string;
+  barOffExit?: boolean;
   onClick?:      () => void;
   /** Fires once the button has been held for `longPressDelay`. Suppresses the onClick that would otherwise fire on release. */
   onLongPress?:  () => void;
@@ -38,6 +40,7 @@ export interface ButtonGestureOptions {
  */
 export function useButtonGesture({
   x, y, width, height, hitSlop,
+  id, barOffExit,
   onClick, onLongPress, longPressDelay = 500,
   onTouchStart, onTouchMove, onTouchEnd, onTouchCancel,
 }: ButtonGestureOptions): { active: boolean; nodeRef: React.MutableRefObject<BoxNode | null> } {
@@ -45,7 +48,7 @@ export function useButtonGesture({
   const registry   = useContext(TouchRegistryContext);
   const layoutCtx  = useContext(LayoutContext);
   const scrollOff  = useContext(ScrollOffsetContext);
-  const id      = useRef(Symbol());
+  const internalId = useRef(Symbol());
   const nodeRef = useRef<BoxNode | null>(null);
   const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -53,10 +56,12 @@ export function useButtonGesture({
 
   useLayoutEffect(() => {
     if (!registry) return;
-    const key  = id.current;
+    const key  = internalId.current;
     const node = nodeRef.current;
 
     registry.registerGesture(key, {
+      id,
+      barOffExit,
       x: 0, y: 0, width: 0, height: 0,
       hitSlop,
       node: nodeRef.current ?? undefined,
@@ -119,6 +124,8 @@ export function useButtonGesture({
 export interface ButtonProps {
   /** Stable identity — see BoxProps.id. Rendered as `data-id` by sceneToSvg(). */
   id?: string;
+  /** Explicit identity for the Bar-off eye exit button. */
+  barOffExit?: boolean;
   x?: number;
   y?: number;
   width?: number;
@@ -158,6 +165,7 @@ export function Button({
   activeBorderColor,
   borderWidth,
   id,
+  barOffExit,
   opacity,
   activeOpacity,
   borderRadius,
@@ -175,6 +183,7 @@ export function Button({
 }: ButtonProps): React.ReactElement {
   const { active, nodeRef } = useButtonGesture({
     x, y, width, height, hitSlop,
+    id, barOffExit,
     onClick, onLongPress, longPressDelay,
     onTouchStart, onTouchMove, onTouchEnd, onTouchCancel,
   });

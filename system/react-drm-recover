@@ -13,12 +13,68 @@
 #
 # Run as root:   react-drm-recover               rebind + restart react-drm
 #                react-drm-recover --no-restart  rebind only
+#                react-drm-recover --force-rebind
+#                    rebind even if the driver is already bound with a DRM
+#                    card present (the watchdog's stale-panel case, where
+#                    the panel is bound but frozen). Without it, a healthy
+#                    bound bar is left alone.
+#                react-drm-recover --skip-when-stopped
+#                    return 3, not success, when a manual Stop suppresses recovery.
+#                    The watchdog uses this; the resume hook keeps exit 0.
+#
+# Changed 2026-12-10 (see docs/DIAGNOSTIC-FIXES-2026-12-10.md in the
+# my-t2-fix repo): react-drm.service runs this script as ExecStartPre on
+# *every* start, and the old version unbound/rebound appletbdrm
+# unconditionally — so every renderer restart (including the watchdog's own
+# recovery restarts) churned the display and could drop the DRM card out
+# from under other clients. Now: if appletbdrm is already bound and its DRM
+# card is present, the rebind is skipped unless --force-rebind is given.
+# After a rebind we also wait for the DRM card to actually appear and fail
+# loudly (exit 1) if it does not, so the watchdog can retry instead of
+# leaving a silently dead bar (2026-10-31 finding).
 set -u
 
 DRIVER=/sys/bus/usb/drivers/appletbdrm
+NO_RESTART=0
+FORCE_REBIND=0
+STOPPED_EXIT=0
+for arg in "$@"; do
+    case "$arg" in
+        --no-restart) NO_RESTART=1 ;;
+        --force-rebind) FORCE_REBIND=1 ;;
+        --skip-when-stopped) STOPPED_EXIT=3 ;;
+        *) echo "react-drm-recover: unknown option $arg" >&2; exit 2 ;;
+    esac
+done
+
 log() { logger -t react-drm-recover -- "$*" 2>/dev/null; printf 'react-drm-recover: %s\n' "$*"; }
 
+card_present() {
+    local d
+    for d in /sys/class/drm/card*/device/driver; do
+        [ -e "$d" ] || continue
+        [ "$(basename "$(readlink "$d" 2>/dev/null)")" = appletbdrm ] && return 0
+    done
+    return 1
+}
+
 [[ $EUID -eq 0 ]] || { log "must run as root"; exit 1; }
+power=/sys/class/backlight/appletb_backlight/bl_power
+if [[ $NO_RESTART -eq 0 ]]; then
+  # The watchdog and suspend hook must respect a manual stop. Only the
+  # outer caller locks, since restarting the unit runs us again as a pre-hook.
+  exec 9>/run/t2-touchbar-mode.lock
+  flock -w 15 9 || { log "another recovery is still running"; exit 1; }
+  if [[ -e /run/t2-touchbar-stopped ]]; then
+    [[ ! -e $power ]] || echo 4 > "$power"
+    log "Touch Bar stopped by user; skipping recovery"
+    exit "$STOPPED_EXIT"
+  fi
+elif [[ -e /run/t2-touchbar-restart ]]; then
+  # Explicit DMS restart. The old renderer has released its DRM handle.
+  rm -f /run/t2-touchbar-restart || exit 1
+  FORCE_REBIND=1
+fi
 [[ -d $DRIVER ]] || { log "appletbdrm driver not loaded"; modprobe appletbdrm 2>/dev/null || exit 1; }
 
 interfaces=()
@@ -30,19 +86,44 @@ for dev in /sys/bus/usb/devices/*; do
 done
 [[ ${#interfaces[@]} -gt 0 ]] || { log "no Touch Bar display interface found (is the Touch Bar enumerated?)"; exit 1; }
 
+already_bound=0
 for itf in "${interfaces[@]}"; do
-  [[ -e $DRIVER/$itf ]] && echo "$itf" >"$DRIVER/unbind" 2>/dev/null
+  [[ -e $DRIVER/$itf ]] && already_bound=1
 done
-sleep 1
-bound=0
-for itf in "${interfaces[@]}"; do
-  echo "$itf" >"$DRIVER/bind" 2>/dev/null && bound=1
-  [[ -e $DRIVER/$itf ]] && bound=1
-done
-[[ $bound -eq 1 ]] || { log "rebinding appletbdrm failed for ${interfaces[*]}"; exit 1; }
-log "rebound appletbdrm (${interfaces[*]})"
 
-[[ ${1:-} == --no-restart ]] && exit 0
+if [[ $already_bound -eq 1 ]] && card_present && [[ $FORCE_REBIND -eq 0 ]]; then
+  log "appletbdrm already bound with DRM card present; skipping rebind (use --force-rebind to rebind anyway)"
+else
+  for itf in "${interfaces[@]}"; do
+    [[ -e $DRIVER/$itf ]] && echo "$itf" >"$DRIVER/unbind" 2>/dev/null
+  done
+  sleep 1
+  bound=0
+  for itf in "${interfaces[@]}"; do
+    echo "$itf" >"$DRIVER/bind" 2>/dev/null && bound=1
+    [[ -e $DRIVER/$itf ]] && bound=1
+  done
+  [[ $bound -eq 1 ]] || { log "rebinding appletbdrm failed for ${interfaces[*]}"; exit 1; }
+  # Bound in sysfs is not enough: probe can still fail (-74) and leave no
+  # DRM card. Wait briefly for the card; fail loudly so callers can retry.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    card_present && break
+    sleep 0.5
+  done
+  if card_present; then
+    log "rebound appletbdrm (${interfaces[*]})"
+  else
+    log "rebound appletbdrm (${interfaces[*]}) but no DRM card appeared (probe failure?)"
+    exit 1
+  fi
+fi
+
+if [[ $NO_RESTART -eq 1 ]]; then
+  if [[ -e $power && $(<"$power") != 0 ]]; then
+    echo 0 > "$power" || { log "could not unblank Touch Bar"; exit 1; }
+  fi
+  exit 0
+fi
 
 # After a rebind a static UI never re-flips frames: restart the renderer.
 # A system unit (some setups run it as root) or each logged-in user's unit

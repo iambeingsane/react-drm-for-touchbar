@@ -13,6 +13,34 @@ The control center provides:
 - Audio visualization, a focus timer and small games
 - Automatic detach and re-attach during suspend and resume
 
+## Liquid Glass
+
+Buttons swell under your finger, volume and brightness slider thumbs widen as
+you drag, the media-tools chevron expands into a spring-animated panel, and the
+music player animates between sources. The volume panel supports separate **L/R**
+levels on stereo outputs and a **Mono** switch for routing both channels to both
+ears. Mono and per-channel controls use the desktop's PulseAudio-compatible
+audio service (such as PipeWire Pulse).
+
+[![Liquid Glass volume controls: Mono switch and separate left and right sliders](packaging/previews/liquid-glass.png)](packaging/previews/liquid-glass.mp4)
+
+[Watch the Liquid Glass demo (MP4)](packaging/previews/liquid-glass.mp4). Captured
+from the native Cairo renderer in sandbox preview with simulated audio and
+touches. No audio settings or physical Touch Bar are used in the recording.
+Motion and control proportions are adapted from
+[One More Think's Liquid Glass](https://github.com/bilalgursen/liquid-glass);
+the Touch Bar implementation uses the native renderer, not WebGL.
+
+## Touch Bar Config (desktop editor)
+
+![Touch Bar Config launcher: Edit the touch bar's config.ts](packaging/previews/touch-bar-config.png)
+
+Open **Touch Bar Config** from your desktop app launcher after installing.
+It edits local `config.ts` settings for display, keys and behavior, using the
+[configuration blueprint](linux-touchbar-control-center/config.blueprint.ts)
+for defaults. It also has a preview. The browser-based
+**Touch Bar Control** is a separate app for arranging tiles and editing layouts.
+
 ## touchbar-control (live editor)
 
 [`touchbar-control/`](touchbar-control/README.md) is a local website for
@@ -55,9 +83,10 @@ pending edits.
   [DESIGNER.md](DESIGNER.md)
 - Editor: `packaging/start-mtmr-designer.sh` → http://localhost:3001
 
-## Changes in this fork (iambeingsane)
+## Changes in this fork
 
-> **This folder is the primary working folder.** Edit here, deploy with `./deploy.sh`, push to GitHub.
+See [Installation](#installation) for updating a checkout. Preserve your local
+`config.ts` and any custom source changes before updating.
 
 All fixes are documented in [TROUBLESHOOTING.md](TROUBLESHOOTING.md):
 
@@ -66,12 +95,19 @@ All fixes are documented in [TROUBLESHOOTING.md](TROUBLESHOOTING.md):
 - Systembar relaid out as a horizontal 60px strip (hidden overflowing rows kept live touch regions)
 - Layer transitions unmount the leaving layer before the entering one (`mode: 'wait'`) — stale touch regions no longer steal taps
 - Suspend/resume panel recovery (`packaging/touchbar-recover.service` + `packaging/install-recovery.sh`)
-- **Automatic stale-panel watchdog** (`packaging/touchbar-watchdog.service`) — watches the kernel log for the appletbdrm `Failed to send message (-110)` signature and auto-recovers (debounced to one recovery per 10 min); verified end-to-end
+- **Automatic stale-panel watchdog** — checks Touch Bar-specific timeout/probe
+  errors and whether the driver became unbound. It retries failed recovery and
+  backs off if recoveries repeat. It deliberately ignores the kernel's
+  `(-11)` DMA error, which a userspace restart cannot fix.
+- **Dim-to-wake** — the default dims after 30 seconds but keeps touch enabled.
+  Upgrades preserve existing `config.ts`; set `DISPLAY.offSecs: 0` there if you
+  want the same behavior.
+- **Optional DankMaterialShell tile** for existing system-service setups on
+  Niri: [Start, Stop, and Restart](packaging/dms-touchbar/README.md). Restart
+  resets the Touch Bar display driver; Stop suppresses automatic recovery
+  until the next Start or reboot.
 - New: **Games menu** behind the gamepad button — Snake (ours) plus the upstream **Dino**, **Piano** and **Pong** games, previously orphaned in `layers/` and now wired in as real routes (`app/games`, `app/dino`, `app/piano`, `app/pong`)
 - New: **Camera** button on the main bar — opens niri's screenshot UI
-- New: `deploy.sh` — deploy from this folder to the running install + restart
-  (`NO_RESTART=1` stages the files without restarting the bar; `SKIP_LIB=1`
-  skips the library rebuild)
 - New: **touchbar-control** — live editor website (see above)
 - New: config-driven layout — `BAR_LAYOUT.rightButtons` / `BAR_LAYOUT.hidden`
   and `LEFT_LAYOUT` (vscode, browser, konsole, vlc, dolphin and gwenview

@@ -2,6 +2,7 @@
 import type { LayerConfig } from '@/lib/routes/loadRoutes';
 
 export const layerConfig: LayerConfig = { animation: 'fade' };
+import { GlassButton } from '@/components/GlassButton';
 import { Box, Button, Text } from 'react-drm';
 import {
   MdAdd, MdClose, MdChevronLeft, MdChevronRight,
@@ -30,21 +31,6 @@ export default function KonsolePanel({ width, height }: { width: number; height:
   const ICON_SZ   =32;
   const DOT_SZ    = 8;
   const middleW   = Math.round(width * 0.65);
-
-  function Btn({ onClick, children, id }: { onClick: () => void; children: React.ReactNode; id: string }) {
-    return (
-      <Button
-        // Page-qualified identity (konsole.newTab, …) for editors.
-        id={id}
-        color={SELECTED_THEME.surface}
-        activeColor={SELECTED_THEME.surfaceVariant ?? PRIMARY}
-        style={{ height, alignItems: 'center', justifyContent: 'center', borderRadius: 10, flex: 1  , borderColor:SELECTED_THEME.border , borderWidth:SELECTED_THEME.borderWidth}}
-        onClick={onClick}
-      >
-        {children}
-      </Button>
-    );
-  }
 
   function Sep() {
     return <Box style={{ width: 1, height: height - 16, backgroundColor: 
@@ -83,7 +69,7 @@ export default function KonsolePanel({ width, height }: { width: number; height:
           stays after the first button, where it sits by default ── */}
       {tabsOrder.map((id, i) => (
         <React.Fragment key={id}>
-          <Btn id={leftButtonId('konsole', id)} onClick={ON_CLICK[id]}>{ICON[id]}</Btn>
+          <GlassButton style={{ flex: 1 }} id={leftButtonId('konsole', id)} onClick={ON_CLICK[id]}>{ICON[id]}</GlassButton>
           {i === 0 && (
             <Box style={{ width: 40, alignItems: 'center', justifyContent: 'center' }}>
               <Text color={DIM} fontSize={11}>
@@ -131,7 +117,7 @@ export default function KonsolePanel({ width, height }: { width: number; height:
 
       {/* ── Tab actions (LEFT_LAYOUT.konsole.actions) ── */}
       {actionsOrder.map(id => (
-        <Btn key={id} id={leftButtonId('konsole', id)} onClick={ON_CLICK[id]}>{ICON[id]}</Btn>
+        <GlassButton key={id} style={{ flex: 1 }} id={leftButtonId('konsole', id)} onClick={ON_CLICK[id]}>{ICON[id]}</GlassButton>
       ))}
 
     </Box>

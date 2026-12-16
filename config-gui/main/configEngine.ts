@@ -409,19 +409,72 @@ function syncCompiledConfig(configPath: string): void {
   fs.writeFileSync(outFile, output.outputText);
 }
 
+/** Result of one command attempt. `code` is the exit status; 0 means success. */
+export interface RunResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
 /**
- * Restarts the Touch Bar service. Tries the root system unit first (this
- * deployment runs a root react-drm.service with passwordless sudo), then
- * falls back to the upstream `--user` unit (D-05).
+ * Runs a shell command. Injectable so the restart logic below can be tested
+ * without a real systemd (and without ever restarting the bar during tests).
  */
-export function restartService(): Promise<{ ok: boolean; message: string }> {
-  return new Promise(resolve => {
-    exec('sudo -n systemctl restart react-drm', err => {
-      if (!err) { resolve({ ok: true, message: 'react-drm restarted (system unit)' }); return; }
-      exec('systemctl --user restart react-drm.service', (err2, _stdout, stderr) => {
-        if (err2) resolve({ ok: false, message: stderr.trim() || err2.message });
-        else resolve({ ok: true, message: 'react-drm restarted (user unit)' });
-      });
-    });
+export type Run = (cmd: string, timeoutMs: number) => Promise<RunResult>;
+
+const execRun: Run = (cmd, timeoutMs) => new Promise(resolve => {
+  exec(cmd, { timeout: timeoutMs }, (err, stdout, stderr) => {
+    const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
+    resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
   });
+});
+
+// `systemctl cat` on a system unit is readable by any user, so its exit status
+// really does answer "does a system unit exist" rather than "am I allowed".
+const SYSTEM_UNIT_EXISTS = 'systemctl cat react-drm.service';
+const SYSTEM_RESTART = 'systemctl restart react-drm.service';
+const SYSTEM_RESTART_SUDO = 'sudo -n systemctl restart react-drm.service';
+const USER_UNIT_EXISTS = 'systemctl --user cat react-drm.service';
+const USER_RESTART = 'systemctl --user restart react-drm.service';
+const TIMEOUT_MS = 10_000;
+
+const DENIED = 'react-drm is a system service and this user may not restart it — ' +
+  'run "sudo ./packaging/install-recovery.sh" once to allow it, ' +
+  'or restart it by hand: sudo systemctl restart react-drm';
+
+/**
+ * Restarts the Touch Bar service.
+ *
+ * This deployment runs react-drm as a **system** unit, so that is tried first:
+ * a bare `systemctl restart` succeeds once the polkit rule installed by
+ * install-recovery.sh is present, and `sudo -n` is the fallback for hosts that
+ * allow it. Only when there is no system unit do we try the upstream `--user`
+ * unit (D-05).
+ *
+ * When neither works the message names the unit that was found and why it could
+ * not be restarted, instead of echoing whatever the last command happened to
+ * print — the previous version reported "Unit react-drm.service not found" for
+ * a system unit that very much exists, which hid the real cause.
+ */
+export async function restartService(run: Run = execRun): Promise<{ ok: boolean; message: string }> {
+  const system = await run(SYSTEM_UNIT_EXISTS, TIMEOUT_MS);
+  if (system.code === 0) {
+    const direct = await run(SYSTEM_RESTART, TIMEOUT_MS);
+    if (direct.code === 0) return { ok: true, message: 'react-drm restarted (system unit)' };
+    const viaSudo = await run(SYSTEM_RESTART_SUDO, TIMEOUT_MS);
+    if (viaSudo.code === 0) return { ok: true, message: 'react-drm restarted (system unit, via sudo)' };
+    return { ok: false, message: DENIED };
+  }
+
+  const user = await run(USER_UNIT_EXISTS, TIMEOUT_MS);
+  if (user.code === 0) {
+    const restarted = await run(USER_RESTART, TIMEOUT_MS);
+    if (restarted.code === 0) return { ok: true, message: 'react-drm restarted (user unit)' };
+    return {
+      ok: false,
+      message: `react-drm is a user service but restarting it failed: ${restarted.stderr.trim() || restarted.stdout.trim()}`,
+    };
+  }
+
+  return { ok: false, message: 'no react-drm service found (neither a system nor a user unit)' };
 }

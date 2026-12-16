@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import { sessionRuntimeDir } from '@/lib/utils/sessionRuntime';
 import { commandExists, execQuick, EXEC_TIMEOUT_MS } from './execQuick';
+import { channelAudio } from './channelAudio';
 
 // When running as root the session socket isn't inherited — pass it explicitly.
 export const PW_ENV: NodeJS.ProcessEnv = {
@@ -50,6 +51,12 @@ export function readVolume(): number {
 }
 
 export function applyVolume(pct: number, done: () => void): void {
+  if (process.env.REACT_DRM_SANDBOX === '1') { done(); return; }
+  void channelAudio.writeCombined(() => new Promise<void>(resolve => applyMasterVolume(pct, resolve)))
+    .then(done, err => { console.error('[volume] write:', err); done(); });
+}
+
+function applyMasterVolume(pct: number, done: () => void): void {
   const finish = (err: Error | null) => {
     if (err) console.error(USE_WPCTL ? '[volume] wpctl:' : '[volume] pactl:', err.message);
     done();

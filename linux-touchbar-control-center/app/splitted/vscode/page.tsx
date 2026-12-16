@@ -1,5 +1,6 @@
 import React from 'react';
-import { Box, Button } from 'react-drm';
+import { GlassButton, GlassButtonGroup } from '@/components/GlassButton';
+import { Box } from 'react-drm';
 import type { LayerConfig } from '@/lib/routes/loadRoutes';
 
 export const layerConfig: LayerConfig = { animation: 'fade' };
@@ -19,74 +20,12 @@ const GROUP_GAP = 12;
 const BTN_W = 100;
 const ICON_SZ = 30;
 
-// Plain gray, matching BrowserPanel/KonsolePanel/DolphinPanel/VlcPanel — every
-// other panel in this app uses the same uniform button color, so this stays
-// consistent rather than being the one panel with per-group accent tinting.
-// Start/Stop keep their own semantic green/red (not decorative — the same
-// green=go/red=stop convention every IDE's debug toolbar uses); STOP_CLR
-// matches the danger color BrowserPanel already uses for its close button.
-const BTN_BG        = SELECTED_THEME.surface;
-const BTN_ACTIVE_BG = SELECTED_THEME.surfaceVariant;
-const GROUPS = {
-  run:      { color: BTN_BG, activeColor: BTN_ACTIVE_BG },
-  edit:     { color: BTN_BG, activeColor: BTN_ACTIVE_BG },
-  commands: { color: BTN_BG, activeColor: BTN_ACTIVE_BG },
-};
-const START_CLR = { color: BTN_BG, activeColor: BTN_ACTIVE_BG };
-const STOP_CLR  = { color: BTN_BG, activeColor: BTN_ACTIVE_BG };
-
 export default function VsCodePanel({ width, height }: { width: number; height: number }) {
   const { class: windowClass } = useActiveWindow();
   const layout = useLayout();
   const {
     run, stop, stepOver, stepInto, stepOut, undo, redo, find, commandPalette, settings,
   } = useVsCodeKeys(windowClass);
-
-  function Btn({
-    onClick,
-    children,
-    group,
-    color,
-    activeColor,
-    radiusLeft = false,
-    radiusRight = false,
-    id,
-  }: {
-    onClick: () => void;
-    children: React.ReactNode;
-    group: keyof typeof GROUPS;
-    color?: string;
-    activeColor?: string;
-    radiusLeft?: boolean;
-    radiusRight?: boolean;
-    id: string;
-  }) {
-    return (
-      <Button
-        // Page-qualified identity — inert on the panel, emitted as data-id by
-        // sceneToSvg() so the designer can address this exact button.
-        id={id}
-        color={color ?? GROUPS[group].color}
-        activeColor={activeColor ?? GROUPS[group].activeColor}
-        style={{
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: BTN_W -( SELECTED_THEME.borderWidth *2),
-          height: height -( SELECTED_THEME.borderWidth *2),
-          marginVertical:SELECTED_THEME.borderWidth,
-          marginLeft:radiusLeft?SELECTED_THEME.borderWidth:0,
-          marginRight:radiusRight?SELECTED_THEME.borderWidth:0,
-          borderTopLeftRadius: radiusLeft ? 10 : 0,
-          borderBottomLeftRadius: radiusLeft ? 10 : 0,
-          borderTopRightRadius: radiusRight ? 10 : 0,
-          borderBottomRightRadius: radiusRight ? 10 : 0,
-        }}
-        onClick={onClick}
-      >
-        {children}
-      </Button>
-    );
-  }
 
   // Config-driven order per group (LEFT_LAYOUT.vscode, live via useLayout).
   // Buttons keep their group — the layout orders them within it; hiding is
@@ -111,26 +50,23 @@ export default function VsCodePanel({ width, height }: { width: number; height: 
     undo, redo, find, commandPalette, settings,
   };
 
-  function Group({ group, builtIn }: { group: keyof typeof GROUPS; builtIn: readonly string[] }) {
+  function Group({ group, builtIn }: { group: keyof typeof LEFT_BUILT_IN.vscode; builtIn: readonly string[] }) {
     const order = resolveLeftGroup(layout, 'vscode', group, builtIn);
     if (order.length === 0) return null;
     return (
-      <Box style={{ flexDirection: 'row', gap: SELECTED_THEME.borderWidth , backgroundColor:SELECTED_THEME.border  , borderWidth:SELECTED_THEME.borderWidth, borderColor:SELECTED_THEME.border , borderRadius:10}}>
-        {order.map((id, i) => (
-          <Btn
+      <GlassButtonGroup style={{ gap: 2, flexShrink: 1 }}>
+        {order.map(id => (
+          <GlassButton
             key={id}
             id={leftButtonId('vscode', id)}
-            onClick={ON_CLICK[id] ?? (() => {})}
-            group={group}
-            color={id === 'run' ? START_CLR.color : id === 'stop' ? STOP_CLR.color : undefined}
-            activeColor={id === 'run' ? START_CLR.activeColor : id === 'stop' ? STOP_CLR.activeColor : undefined}
-            radiusLeft={i === 0}
-            radiusRight={i === order.length - 1}
+            width={BTN_W - 2}
+            style={{ flexShrink: 1 }}
+            onClick={ON_CLICK[id]}
           >
             {ICON[id]}
-          </Btn>
+          </GlassButton>
         ))}
-      </Box>
+      </GlassButtonGroup>
     );
   }
 

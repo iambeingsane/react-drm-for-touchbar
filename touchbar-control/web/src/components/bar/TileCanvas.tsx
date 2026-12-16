@@ -30,8 +30,9 @@ export default function TileCanvas({ id, scale }: { id: string; scale: number })
       if (!c) return;
       const b = bar.box(id);
       // Only trust a crop while the widget is fully on screen and opaque —
-      // mid-fade or clipped pixels would poison the cache.
-      if (b && b.visible && b.opacity > 0.99 && b.vw === b.w && bar.hasFrame) {
+      // mid-fade or clipped pixels would poison the cache. Floating-point
+      // rounding in layout engines can make vw differ from w by <0.1px.
+      if (b && b.visible && b.opacity > 0.99 && Math.abs(b.vw - b.w) < 0.5 && bar.hasFrame) {
         const cw = Math.round(b.vw), ch = Math.round(b.vh);
         let cache = lastCrop.get(id);
         if (!cache) { cache = document.createElement('canvas'); lastCrop.set(id, cache); }

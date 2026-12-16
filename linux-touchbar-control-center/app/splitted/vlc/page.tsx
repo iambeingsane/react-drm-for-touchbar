@@ -3,6 +3,7 @@ import type { LayerConfig } from '@/lib/routes/loadRoutes';
 
 export const layerConfig: LayerConfig = { animation: 'fade' };
 import { Box, Text, Button, LayoutContext } from 'react-drm';
+import { GlassButton } from '@/components/GlassButton';
 import type { BoxNode } from 'react-drm';
 import { MdPlayArrow, MdPause } from 'react-icons/md';
 import { useVlc } from '@/lib/hooks/useVlc';
@@ -70,19 +71,16 @@ export default function VlcPanel({ width, height }: { width: number; height: num
 
   return (
     <Box style={{ flexDirection: 'row', alignItems: 'center', gap: GAP, flex: 1 }}>
-      {showPlay && <Button
+      {showPlay && <GlassButton
         id={leftButtonId('vlc', 'playPause')}
         width={PLAY_W}
         height={height}
-        color={SELECTED_THEME.surface}
-        activeColor={SELECTED_THEME.surfaceVariant}
         onClick={playPause}
-        style={{ alignItems: 'center', justifyContent: 'center', borderRadius: 10 , borderColor:SELECTED_THEME.border , borderWidth:SELECTED_THEME.borderWidth }}
       >
         {status === 'Playing'
           ? <MdPause style={{ width: 32, height: 32 }} fill={SELECTED_THEME.textPrimary} stroke="none" />
           : <MdPlayArrow style={{ width: 32, height: 32 }} fill={SELECTED_THEME.textPrimary} stroke="none" />}
-      </Button>}
+      </GlassButton>}
 
       <Box style={{ width: TIME_W, alignItems: 'center', justifyContent: 'center' }}>
         <Text color={SELECTED_THEME.textPrimary} fontSize={16} fontFamily={FONT}>{hms(shownUs)}</Text>

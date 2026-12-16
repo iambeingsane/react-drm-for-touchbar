@@ -14,6 +14,7 @@ import type { IconType } from 'react-icons';
 import { CAVA, SYSTEMBAR } from '@/lib/utils/configLoader';
 import { useLayers } from '@/layers';
 import { BackButton } from '@/components/BackButton';
+import { GlassSurface } from '@/components/GlassButton';
 import { SELECTED_THEME } from '@/lib/theme';
 import type { LayerConfig } from '@/lib/routes/loadRoutes';
 
@@ -24,7 +25,6 @@ export const layerConfig: LayerConfig = {
 
 // ── Colors ────────────────────────────────────────────────────────────────────
 const BG      = SELECTED_THEME.background;
-const MOD_BG  = SELECTED_THEME.surface;   // module background (slightly lighter)
 const SEP_CLR = SELECTED_THEME.divider;   // separator / border color
 
 function loadColor(pct: number) {
@@ -185,6 +185,7 @@ function Mod({ children, width }: { children: React.ReactNode; width: number }) 
       alignSelf: 'stretch',
       width,
     }}>
+      <GlassSurface />
       {children}
     </Box>
   );
@@ -235,6 +236,7 @@ function StatTile({ icon: Icon, value, color }: {
       paddingHorizontal: 20, alignSelf: 'stretch', width: 150,
       justifyContent: 'center',
     }}>
+      <GlassSurface tint={color} />
       <Icon style={{ width: 26, height: 26 }} fill={color} stroke="none" />
       <Text style={{ color, fontSize: 22 }}>{value}</Text>
     </Box>
@@ -288,6 +290,7 @@ function NetMod({ rx, tx, iface, rxHist, txHist }: { rx: number; tx: number; ifa
       alignSelf: 'stretch',
       width: 266,
     }}>
+      <GlassSurface />
       <NetIcon x={16} y={4} style={{ width: 18, height: 18 }} fill={SELECTED_THEME.textPrimary} stroke="none" />
       <svg width={chartW} height={chartH} viewBox={`0 0 ${chartW} ${chartH}`}>
         <rect x={0} y={0} width={chartW} height={chartH} rx={3} fill={SELECTED_THEME.shadow} />
@@ -435,14 +438,13 @@ function ClockMod({ time }: { time: Date }) {
   const dd = time.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   return (
     <Box style={{
-       alignItems: 'center', 
-      // backgroundColor: '#1e1b4b',
+      alignItems: 'center',
       paddingHorizontal: 20,
       justifyContent: 'center',
-      // alignSelf: 'stretch',
+      alignSelf: 'stretch',
       gap: 6,
- 
     }}>
+      <GlassSurface />
       <Text style={{ color: SELECTED_THEME.info, fontSize: 20 }}>{hh}</Text>
       <Text style={{ color: SELECTED_THEME.textSecondary, fontSize: 14 }}>{dd}</Text>
     </Box>
@@ -474,8 +476,8 @@ try {
 // Single accent color for the audio bars (inactive → divider).
 const BAR_COLORS = Array.from({ length: CAVA_BARS }, () => SELECTED_THEME.info);
 
-const BAR_W = 10;
 const GAP   = 3;
+const MAX_BAND_WIDTH = CAVA_BARS * 10 + (CAVA_BARS - 1) * GAP;
 const hexRgb = (hex: string): [number, number, number] => {
   const n = parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
@@ -506,16 +508,16 @@ function AudioVisSection() {
       prev = heights;
       heightsRef.current = heights;
 
-      // Native fast path: draw straight into the FB at the bars' laid-out box
-      // (off the React commit loop → no full-tree layout/serialize). The box's
-      // bottom edge + centered x are stable (bottom/center-aligned), so coords
-      // are correct even between commits.
+      // Match Yoga's equal-width bars. The native path clears the entire band,
+      // so it must follow the space left by the timer label and clock.
       const node = barsRef.current;
       const box = node ? layoutRef.current.get(node) : undefined;
       if (native && box) {
         const active = heights.some(h => h > 2);
+        const barW = (box.w - (CAVA_BARS - 1) * GAP) / CAVA_BARS;
+        if (barW <= 0) return;
         native.drawBars({
-          x0: box.x, baseY: box.y + box.h, barW: BAR_W, gap: GAP, fullHeight: dispH,
+          x0: box.x, baseY: box.y + box.h, barW, gap: GAP, fullHeight: dispH,
           bg: [0, 0, 0], heights, colors: active ? BAR_RGB : INACTIVE_RGB,
         });
       } else {
@@ -530,10 +532,10 @@ function AudioVisSection() {
   const bars = heightsRef.current;
   const isActive = bars.some(h => h > 2);
   return (
-    <Box style={{ flex: 1, alignItems: 'flex-end', justifyContent: 'center', paddingHorizontal: 8, paddingBottom: 8 }}>
-      <Box ref={barsRef} style={{ alignItems: 'flex-end', gap: GAP }}>
+    <Box style={{ flex: 1, alignSelf: 'stretch', alignItems: 'flex-end', justifyContent: 'center', paddingHorizontal: 8, paddingBottom: 8 }}>
+      <Box ref={barsRef} style={{ flex: 1, maxWidth: MAX_BAND_WIDTH, alignItems: 'flex-end', gap: GAP }}>
         {bars.map((h, i) => (
-          <Box key={i} style={{ width: BAR_W, height: h, backgroundColor: isActive ? BAR_COLORS[i] : SELECTED_THEME.divider }} />
+          <Box key={i} style={{ flex: 1, height: h, backgroundColor: isActive ? BAR_COLORS[i] : SELECTED_THEME.divider }} />
         ))}
       </Box>
     </Box>

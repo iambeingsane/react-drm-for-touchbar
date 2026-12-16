@@ -17,6 +17,7 @@ import { HOST, PORT } from './config.ts';
 import { Sandbox } from './sandbox.ts';
 import { readAppliedLayout, applyLayout, listConfigBackups, restoreConfigBackup } from './apply.ts';
 import { listPresets, savePreset, deletePreset } from './presets.ts';
+import { readDockData, writeDockData } from './dock.ts';
 import { LiveBar } from './liveBar.ts';
 import type { ActionsState, ActiveWindow, BarLayout, LayoutSchema, Scene, ScreenState, ServerMessage, TouchMessage } from '../shared/types.ts';
 
@@ -106,6 +107,12 @@ const api: Record<string, Handler> = {
     if (!name) throw new Error('name is required');
     return deletePreset(name);
   },
+  // Dock settings & chosen apps
+  'GET /api/dock': async () => readDockData(),
+  'PUT /api/dock': async req => writeDockData(await readBody(req)),
+  // Sandbox demo scrub hook
+  'POST /api/sandbox/demo': async req => sandbox.call('/demo', await readBody(req)),
+  'GET /api/sandbox/demo': () => sandbox.call('/demo'),
 };
 
 const MIME: Record<string, string> = {
@@ -136,6 +143,19 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
       res.end(png);
     } catch (e) { sendJson(res, 503, { error: (e as Error).message }); }
+    return;
+  }
+  if (key === 'GET /api/dock/icon') {
+    const iconPath = new URL(req.url ?? '', 'http://x').searchParams.get('path');
+    if (!iconPath || !fs.existsSync(iconPath)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('icon not found');
+      return;
+    }
+    const ext = path.extname(iconPath).toLowerCase();
+    const contentType = ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=86400' });
+    fs.createReadStream(iconPath).pipe(res);
     return;
   }
   const handler = api[key];

@@ -1,6 +1,6 @@
 import React, { useContext, useMemo } from 'react';
-import { Box, Text, Button, FKEY_CODES, KEY, DisplaySizeContext } from 'react-drm';
-import { BackButton } from '@/components/BackButton';
+import { Box, Text, FKEY_CODES, KEY, DisplaySizeContext } from 'react-drm';
+import { GlassButton } from '@/components/GlassButton';
 import { SELECTED_THEME } from '@/lib/theme';
 import { keys } from '@/lib/services/keyInjector';
 import { createHeldKeyHandlers } from '@/lib/services/heldKey';
@@ -14,30 +14,13 @@ export const layerConfig: LayerConfig = {
 
 const KEYS = ['F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12'] as const;
 
-const keyStyle = {
-  flex: 1,
-  alignItems: 'center',
-  justifyContent: 'center',
-  borderTopLeftRadius:     10,
-  borderBottomLeftRadius:  10,
-  borderTopRightRadius:    10,
-  borderBottomRightRadius: 10,
-  borderColor: SELECTED_THEME.border,
-  borderWidth: SELECTED_THEME.borderWidth,
-} as const;
-
 function HeldKey({ label, keyCode }: { label: string; keyCode: number }) {
   const handlers = useMemo(() => createHeldKeyHandlers(keys, keyCode), [keyCode]);
 
   return (
-    <Button
-      color={SELECTED_THEME.surface}
-      activeColor={SELECTED_THEME.surfaceVariant}
-      style={keyStyle}
-      {...handlers}
-    >
+    <GlassButton style={{ flex: 1 }} {...handlers}>
       <Text fontSize={24} style={{ fontWeight: '700', color: SELECTED_THEME.textPrimary }}>{label}</Text>
-    </Button>
+    </GlassButton>
   );
 }
 
@@ -50,8 +33,6 @@ export default function FnKeys({ width, height }: { width: number; height: numbe
 
   return (
     <Box style={{ flex: 1, alignItems: 'stretch', gap: 6, paddingHorizontal: 8 }}>
-
-      {/* <BackButton /> */}
 
       {showEsc && (
         <HeldKey

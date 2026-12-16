@@ -1,0 +1,32 @@
+#!/bin/bash
+# The DMS tile has sudo permission for exactly these two commands.
+set -euo pipefail
+export PATH=/usr/bin:/bin
+
+if [[ $# != 1 || ( $1 != on && $1 != off ) ]]; then
+    echo 'usage: t2-touchbar-mode on|off' >&2
+    exit 2
+fi
+
+# Serialize the tile with the watchdog and resume hook. ExecStartPre runs
+# inside the systemd job we wait for, so it does not take this lock.
+exec 9>/run/t2-touchbar-mode.lock
+flock -n 9 || { echo 'Touch Bar recovery already in progress' >&2; exit 1; }
+
+power=/sys/class/backlight/appletb_backlight/bl_power
+if [[ $1 == off ]]; then
+    # This is an intentional stop until the next start or boot.
+    : > /run/t2-touchbar-stopped
+    systemctl stop react-drm.service
+    if [[ -e $power ]]; then
+        echo 4 > "$power"
+    fi
+    exit 0
+fi
+
+# Let systemd stop even a hung renderer before resetting the display. The
+# start hook consumes the request once, so automatic retries are gentle.
+: > /run/t2-touchbar-restart
+rm -f /run/t2-touchbar-stopped
+systemctl restart react-drm.service
+systemctl is-active --quiet react-drm.service

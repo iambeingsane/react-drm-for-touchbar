@@ -1,154 +1,157 @@
-import React, { useRef, useEffect } from 'react';
-import { spawn } from 'child_process';
-import { Box, Text, Button } from 'react-drm';
+import React, { useRef, useEffect, useState } from 'react';
+import { Box, Text } from 'react-drm';
 import { useAtomValue } from 'jotai';
-import { MdVolumeOff, MdVolumeDown, MdVolumeUp } from 'react-icons/md';
 import { BackButton } from '@/components/BackButton';
-import { SliderTrack } from '@/components/SliderTrack';
+import { GlassButton } from '@/components/GlassButton';
+import { GlassSwitch } from '@/components/GlassSwitch';
+import { MacVolumeSlider } from '@/components/MacVolumeSlider';
+import { MAC_SLIDER_LEAD, macSliderWidth } from '@/lib/utils/macSliderGeometry';
 import { useLayers } from '@/layers';
-import { createLogger } from 'react-drm';
 import { useVolumeControl, readVolume, TRACK_W, clampVolume } from '@/lib/hooks/useVolume';
-import { PW_ENV } from '@/lib/services/volume';
+import { channelAudio, type ChannelState, type Side } from '@/lib/services/channelAudio';
 import { audioTrackAnchorAtom, ANCHOR_TRACK_W } from '@/store/audioTrackAnchor';
-import { SELECTED_THEME } from '@/lib/theme';
 import type { LayerConfig } from '@/lib/routes/loadRoutes';
 
 export const layerConfig: LayerConfig = {
-  leaving:  { outAnim: 'fade' },
-  entering: { inAnim:  'fade' },
+  leaving: { outAnim: 'fade' }, entering: { inAnim: 'fade' },
 };
-
-const log = createLogger('audioSlider');
-
-function Sep() {
-  return <Box style={{ width: 1, height: 28, backgroundColor: SELECTED_THEME.divider }} />;
-}
-
-// ── Component ─────────────────────────────────────────────────────────────────
 
 export default function AudioSliderLayer({ width, height }: { width: number; height: number }) {
   const { go } = useLayers();
   const { vol, setVolume, syncVolume } = useVolumeControl();
   const anchor = useAtomValue(audioTrackAnchorAtom);
-  const drag = useRef<{ x: number; v: number } | null>(null);
+  const [state, setState] = useState<ChannelState | null>(null);
+  const [error, setError] = useState('');
+  const [pendingMono, setPendingMono] = useState<boolean | null>(null);
+  const busy = useRef(false);
+  const writes = useRef(0);
+  const refreshing = useRef(false);
+  const mounted = useRef(true);
+  const lastReadError = useRef('');
+  const drags = useRef<Partial<Record<Side | 'combined', { x: number; v: number }>>>({});
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function clearHideTimer() {
-    if (hideTimer.current) {
-      clearTimeout(hideTimer.current);
-      hideTimer.current = null;
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = null;
+  }
+  function scheduleHide() {
+    clearHideTimer();
+    if (busy.current || Object.keys(drags.current).length) return;
+    hideTimer.current = setTimeout(() => go('splitted', 'fade'), 5000);
+  }
+
+  async function refresh() {
+    if (refreshing.current || busy.current || writes.current || Object.keys(drags.current).length) return;
+    refreshing.current = true;
+    try {
+      const next = await channelAudio.inspect();
+      if (mounted.current && !busy.current && !writes.current && !Object.keys(drags.current).length) {
+        setState(next);
+        lastReadError.current = '';
+        syncVolume(readVolume());
+        setError('');
+      }
+    } catch (err) {
+      const message = String(err);
+      if (lastReadError.current !== message) console.error('[audio-slider] read:', message);
+      lastReadError.current = message;
+      if (mounted.current) { setState(null); setError('Audio unavailable'); }
+    } finally { refreshing.current = false; }
+  }
+
+  useEffect(() => {
+    mounted.current = true;
+    void refresh();
+    const timer = setInterval(() => void refresh(), 1000);
+    scheduleHide();
+    return () => { mounted.current = false; clearHideTimer(); clearInterval(timer); };
+  }, []);
+  // Also covers the volume button's anchored long-press gesture.
+  useEffect(() => { scheduleHide(); }, [vol]);
+
+  async function toggleMono(next: boolean) {
+    if (busy.current) return;
+    if (!state || next === state.mono) return;
+    busy.current = true;
+    setPendingMono(next);
+    setError('');
+    clearHideTimer();
+    try {
+      await channelAudio.setMono(next);
+      if (mounted.current) {
+        setState(await channelAudio.inspect());
+        syncVolume(readVolume());
+      }
+    } catch (err) {
+      console.error('[audio-slider] mono:', err);
+      if (mounted.current) setError('Mono switch failed — try again');
+    } finally {
+      busy.current = false;
+      if (mounted.current) { setPendingMono(null); scheduleHide(); }
     }
   }
 
-  function scheduleHide() {
-    clearHideTimer();
-    hideTimer.current = setTimeout(() => {
-      drag.current = null;
-      go('splitted', 'fade');
-    }, 5000);
+  function updateSide(side: Side, value: number) {
+    if (!state) return;
+    setState(previous => previous ? { ...previous, [side]: value } : previous);
+    writes.current++;
+    void channelAudio.setChannel(state.output.name, side, value).catch(err => {
+      console.error('[audio-slider] channel:', err);
+      if (mounted.current) setError('Volume change failed — try again');
+    }).finally(() => { writes.current--; });
   }
 
-  // Reset the inactivity countdown on every volume change — covers both a
-  // drag on this layer's own track and one still being driven by the
-  // splitted layer's volume button (long-press-and-drag), which never
-  // touches this track directly so onTouchStart/onTouchEnd below never fire.
-  useEffect(() => {
-    scheduleHide();
-  }, [vol]);
+  const split = !anchor && !!state?.stereo && !state.mono;
+  // Leave room for the close button, mono toggle, labels and two containers.
+  const sideTrackW = Math.max(80, Math.min(700, Math.floor((width - 340) / 2) - 2 * MAC_SLIDER_LEAD));
+  const activeTrackW = anchor ? ANCHOR_TRACK_W : Math.min(TRACK_W, Math.max(80, width - 700));
 
-  // Sync when volume changes externally (keyboard shortcut, another app).
-  // PipeWire/PulseAudio is socket-based so chokidar can't watch it —
-  // pactl subscribe is the audio equivalent of a file watcher.
-  useEffect(() => {
-    const proc = spawn('pactl', ['subscribe'], { env: PW_ENV });
-
-    proc.stdout?.on('data', (chunk: Buffer) => {
-      if (chunk.toString().includes("'change' on sink") && !drag.current) {
-        syncVolume(readVolume());
-      }
-    });
-
-    proc.on('error', () => {}); // pactl unavailable — wpctl-only system
-
-    return () => {
-      clearHideTimer();
-      proc.kill();
-    };
-  }, []);
-
-  // Anchored (long-press) drags a smaller popover track; the default
-  // centered slider stays the full TRACK_W. Sensitivity must match whichever
-  // one is actually rendered, or a direct drag on the visible track would
-  // feel decoupled from how far the finger actually needs to move.
-  const activeTrackW = anchor ? ANCHOR_TRACK_W : TRACK_W;
-
-  function onMove(x: number) {
-    if (!drag.current) return;
-    const nv = clampVolume(drag.current.v + (x - drag.current.x) / activeTrackW);
-    setVolume(nv);
-    drag.current = { x, v: nv };
+  function slider(key: Side | 'combined', value: number, trackW: number) {
+    return <MacVolumeSlider
+      id={`volume-${key}`}
+      fill={value} trackW={trackW} height={height} anchored={!!anchor}
+      onTouchStart={x => {
+        if (busy.current) return;
+        clearHideTimer();
+        drags.current[key] = { x, v: value };
+      }}
+      onTouchMove={x => {
+        const drag = drags.current[key];
+        if (!drag || busy.current) return;
+        const next = clampVolume(drag.v + (x - drag.x) / trackW);
+        if (key === 'combined') setVolume(next);
+        else updateSide(key, next);
+        drags.current[key] = { x, v: next };
+      }}
+      onTouchEnd={() => { delete drags.current[key]; scheduleHide(); }}
+      onTouchCancel={() => { delete drags.current[key]; scheduleHide(); }}
+    />;
   }
 
-  const VolumeIcon = vol < 0.02 ? MdVolumeOff : vol < 0.5 ? MdVolumeDown : MdVolumeUp;
-
-  const PERCENT_W = 52;
-  const PERCENT_GAP = 12;
-
-  // Track + its percentage readout, grouped so the text rides along with
-  // the track when it's anchored to a touch point instead of centered.
-  const trackAndPercentage = (
-    <Box style={{ flexDirection: 'row', alignItems: 'center', gap: PERCENT_GAP }}>
-      <Button
-        width={activeTrackW} height={height}
-        color="transparent" activeColor="transparent"
-        style={{ justifyContent: 'center', alignItems: 'center' }}
-        onTouchStart={(x) => {
-          clearHideTimer();
-          drag.current = { x, v: vol };
-        }}
-        onTouchMove={onMove}
-        onTouchEnd={() => {
-          drag.current = null;
-          scheduleHide();
-        }}
-      >
-        <SliderTrack
-          fill={vol}
-          width={activeTrackW}
-          icon={<VolumeIcon style={{ width: 18, height: 18}} fill={SELECTED_THEME.textPrimary} stroke="none" />}
-        />
-      </Button>
-
-      <Text style={{ width: PERCENT_W, fontSize: 18, color: SELECTED_THEME.textSecondary }}>
-        {`${Math.round(vol * 100)}%`}
-      </Text>
+  return <Box style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
+    <BackButton to="splitted" animation="fade" />
+    {!anchor && (state ? (
+      <GlassSwitch id="volume-mono" width={148} height={height} label="Mono"
+        checked={pendingMono ?? state.mono} busy={pendingMono !== null}
+        onChange={next => void toggleMono(next)} onTouchStart={clearHideTimer} onTouchEnd={scheduleHide} />
+    ) : (
+      <GlassButton id="volume-mono" width={148} height={height} onClick={() => void refresh()}>
+        <Text color="#ffffff" fontSize={14}>{error ? 'Audio error' : 'Loading…'}</Text>
+      </GlassButton>
+    ))}
+    <Box style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+      {anchor ? <Box style={{ width: macSliderWidth(activeTrackW), height }} /> : split ? <>
+        <Text color="#cccccc" fontSize={22}>L</Text>{slider('left', state!.left, sideTrackW)}
+        <Text color="#cccccc" fontSize={22}>R</Text>{slider('right', state!.right, sideTrackW)}
+      </> : <>
+        {slider('combined', vol, activeTrackW)}
+        <Text color="#cccccc" fontSize={16}>{error || (!state ? 'Checking audio…' : state.mono ? 'Both ears' : 'Stereo profile needed for L/R')}</Text>
+      </>}
+      {split && error && <Text color="#ff8888" fontSize={14}>{error}</Text>}
     </Box>
-  );
-
-  return (
-    <Box style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
-      <BackButton to="splitted" animation="fade" />
-
-      <Box style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-        {/* <Sep /> */}
-        {anchor
-          ? <Box style={{ width: activeTrackW + PERCENT_GAP + PERCENT_W, height }} />
-          : trackAndPercentage}
-      </Box>
-
-      {anchor && (
-        // Opened via long-press-and-drag: the track (and its percentage
-        // readout) render where the touch was, not centered, and at the
-        // smaller ANCHOR_TRACK_W. Positioned as a direct sibling of
-        // BackButton — not nested inside the centered inner Box above — so
-        // `left` is measured from this layer's own root origin, the same
-        // coordinate space anchor.x was captured in. See
-        // store/audioTrackAnchor.ts for why trackLeft = touchX -
-        // vol*ANCHOR_TRACK_W lands the knob exactly on the touch point.
-        <Box style={{ position: 'absolute', left: anchor.x, top: 0, height }}>
-          {trackAndPercentage}
-        </Box>
-      )}
-    </Box>
-  );
+    {anchor && <Box style={{ position: 'absolute', left: anchor.x - MAC_SLIDER_LEAD, top: 0, height }}>
+      {slider('combined', vol, activeTrackW)}
+    </Box>}
+  </Box>;
 }

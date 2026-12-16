@@ -1,8 +1,8 @@
 // GAMES menu — entry point behind the gamepad button on the main bar.
-// Lists every game: Snake (ours) plus the upstream Dino, Piano and Pong
-// games (layers/gamesLayer.tsx, previously unwired).
+// Lists every game: Snake, Dino, Piano and Pong.
 import React from 'react';
-import { Box, Button, Text } from 'react-drm';
+import { Box, Text } from 'react-drm';
+import { GlassButton } from '@/components/GlassButton';
 import { MdSportsEsports, MdPiano, MdSportsTennis } from 'react-icons/md';
 import { BackButton } from '@/components/BackButton';
 import { useLayers } from '@/layers';
@@ -17,15 +17,10 @@ function GameBtn({ label, color, icon, onClick }: {
   label: string; color: string; icon: React.ReactNode; onClick: () => void;
 }) {
   return (
-    <Button
-      color="#1a1a2e"
-      activeColor="#16213e"
-      style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 10 }}
-      onClick={onClick}
-    >
+    <GlassButton tint={color} style={{ flex: 1 }} onClick={onClick}>
       {icon}
       <Text color={color} fontSize={16} fontFamily="IosevkaTerm Nerd Font">{label}</Text>
-    </Button>
+    </GlassButton>
   );
 }
 

@@ -1,16 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, animated, motion, useSpringValue, KEY, Svg, easings } from 'react-drm';
+import { animated, Box, Button, KEY, springTo, Svg, Text, useSpring, useSpringValue } from 'react-drm';
 import { useAtom, useSetAtom } from 'jotai';
-import { FaChevronLeft, FaChevronRight } from 'react-icons/fa6';
-import { MdVolumeUp, MdWbSunny, MdBrightness4, MdBrightness7, MdVolumeDown, MdApps, MdMicOff, MdSearch, MdSkipPrevious, MdPlayArrow, MdSkipNext, MdVolumeOff, MdCancel } from 'react-icons/md';
-import { CiWavePulse1 } from 'react-icons/ci';
-import { BsWindowDock } from 'react-icons/bs';
-import { FaGrip, FaCamera } from 'react-icons/fa6';
-import { MdSportsEsports } from 'react-icons/md';
+import { LuActivity, LuCamera, LuChevronLeft, LuDock, LuEye, LuEyeOff, LuGamepad2, LuGrid2X2, LuSun, LuVolume2, LuX } from 'react-icons/lu';
+import { MdVolumeUp, MdBrightness4, MdBrightness7, MdVolumeDown, MdMicOff, MdSearch, MdSkipPrevious, MdPlayArrow, MdSkipNext, MdVolumeOff } from 'react-icons/md';
+import { GlassButton, GlassButtonGroup, GlassSurface } from '@/components/GlassButton';
+import { glassSpring, saturate } from '@/components/glassMotion';
 import { launch } from '@/lib/services/launch';
 import { useActiveWindow } from '@/lib/hooks/useActiveWindow';
 import { useMediaPlayers } from '@/lib/hooks/useMediaPlayers';
 import { mediaMprisListPinnedAtom } from '@/store/mediaMprisList';
+import { insomniaCrashSeenAtom } from '@/store/insomnia';
+import { useInsomniaStatus, formatCountdown } from '@/lib/hooks/useInsomnia';
 import { useVolumeControl, readVolume, clampVolume } from '@/lib/hooks/useVolume';
 import { useDisplayBrightnessControl, readBrightness, DISPLAY_DEVICE, TRACK_W as BRIGHTNESS_TRACK_W, clamp01 } from '@/lib/hooks/useBrightness';
 import { audioTrackAnchorAtom, ANCHOR_TRACK_W } from '@/store/audioTrackAnchor';
@@ -24,7 +24,7 @@ import { isLeftPanel } from '@/lib/utils/layoutSchema';
 import { leftPanelForClass } from '@/lib/utils/leftPanelRouting';
 import { SELECTED_THEME } from '@/lib/theme';
 import { keys } from '@/lib/services/keyInjector';
-import path, { relative } from 'path';
+import path from 'path';
 
 // How splitted itself transitions within the root layer host.
 export const layerConfig: LayerConfig = {
@@ -58,7 +58,9 @@ const SCREENSHOT_CMD = [
 
 // ── Media control ─────────────────────────────────────────────────────────────
 
-const ICON_SIZE = 32;
+const ICON_SIZE = 30;
+const iconStyle = { width: ICON_SIZE, height: ICON_SIZE };
+const keyInk = '#edf4ff';
 
 // app/splitted/layout.tsx sits two levels under its own root in both trees
 // (linux-touchbar-control-center/app/splitted in dev, dist/app/splitted once
@@ -67,65 +69,89 @@ const ICON_SIZE = 32;
 const KBD_ILLUM_DOWN_ICON = path.join(__dirname, '..', '..', 'assets', 'kbd_illum_down.svg');
 const KBD_ILLUM_UP_ICON   = path.join(__dirname, '..', '..', 'assets', 'kbd_illum_up.svg');
 
-// The four tool groups reused from /app/media/page.tsx, rendered inline when
-// the right cluster expands — same look, but as an in-place expanding panel
-// rather than a full-screen page swap.
 function MediaToolBtn({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
-  return (
-    <Button
-      color={SELECTED_THEME.surface}
-      activeColor={SELECTED_THEME.surfaceVariant}
-      style={{ flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderColor: SELECTED_THEME.border, borderWidth: SELECTED_THEME.borderWidth }}
-      onClick={onClick}
-    >
-      {children}
-    </Button>
-  );
+  return <GlassButton style={{ flex: 1 }} onClick={onClick}>{children}</GlassButton>;
 }
 
-// All the /app/media/page tool buttons, rendered inline with the same surface
-// (bordered rounded tiles, grouped by flexGrow exactly like the media page)
-// when the right cluster expands — same buttons and same look, as an in-place
-// expanding panel rather than a page swap.
-function MediaToolPanel({ iconSize  }: { iconSize: number  }) {
+function MediaToolPanel({ iconSize }: { iconSize: number }) {
   const icon = (node: React.ReactNode) => <Box style={{ width: iconSize, height: iconSize, alignItems: 'center', justifyContent: 'center' }}>{node}</Box>;
   return (
-    <Box style={{ flex: 1, gap: 30 ,backgroundColor:"#000" }}>
-      <Box style={{ flexGrow: 2, gap: 6 }}>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.BRIGHTNESSDOWN)}>{icon(<MdBrightness4 style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.BRIGHTNESSUP)}>{icon(<MdBrightness7 style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
+    <Box style={{ flex: 1, gap: 20 }}>
+      <GlassButtonGroup style={{ flexGrow: 2, gap: 2 }}>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.BRIGHTNESSDOWN)}>{icon(<MdBrightness4 style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.BRIGHTNESSUP)}>{icon(<MdBrightness7 style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
+      </GlassButtonGroup>
+      <Box style={{ flexGrow: 1 }}>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.MICMUTE)}>{icon(<MdMicOff style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
       </Box>
       <Box style={{ flexGrow: 1 }}>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.MICMUTE)}>{icon(<MdMicOff style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.SEARCH)}>{icon(<MdSearch style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
       </Box>
-      <Box style={{ flexGrow: 1 }}>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.SEARCH)}>{icon(<MdSearch style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
-      </Box>
-      <Box style={{ flexGrow: 2, gap: 6 }}>
+      <GlassButtonGroup style={{ flexGrow: 2, gap: 2 }}>
         <MediaToolBtn onClick={() => keys.pressKey(KEY.KBDILLUMDOWN)}>{icon(<Svg src={KBD_ILLUM_DOWN_ICON} width={iconSize} height={iconSize} />)}</MediaToolBtn>
         <MediaToolBtn onClick={() => keys.pressKey(KEY.KBDILLUMUP)}>{icon(<Svg src={KBD_ILLUM_UP_ICON} width={iconSize} height={iconSize} />)}</MediaToolBtn>
-      </Box>
-      <Box style={{ flexGrow: 3, gap: 6 }}>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.PREVIOUSSONG)}>{icon(<MdSkipPrevious style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.PLAYPAUSE)}>{icon(<MdPlayArrow style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.NEXTSONG)}>{icon(<MdSkipNext style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
-      </Box>
-      <Box style={{ flexGrow: 3, gap: 6 }}>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.MUTE)}>{icon(<MdVolumeOff style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.VOLUMEDOWN)}>{icon(<MdVolumeDown style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
-        <MediaToolBtn onClick={() => keys.pressKey(KEY.VOLUMEUP)}>{icon(<MdVolumeUp style={{ width: iconSize, height: iconSize }} fill={SELECTED_THEME.textPrimary} stroke="none" />)}</MediaToolBtn>
-      </Box>
+      </GlassButtonGroup>
+      <GlassButtonGroup style={{ flexGrow: 3, gap: 2 }}>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.PREVIOUSSONG)}>{icon(<MdSkipPrevious style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.PLAYPAUSE)}>{icon(<MdPlayArrow style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.NEXTSONG)}>{icon(<MdSkipNext style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
+      </GlassButtonGroup>
+      <GlassButtonGroup style={{ flexGrow: 3, gap: 2 }}>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.MUTE)}>{icon(<MdVolumeOff style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.VOLUMEDOWN)}>{icon(<MdVolumeDown style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
+        <MediaToolBtn onClick={() => keys.pressKey(KEY.VOLUMEUP)}>{icon(<MdVolumeUp style={{ width: iconSize, height: iconSize }} fill={keyInk} stroke="none" />)}</MediaToolBtn>
+      </GlassButtonGroup>
       
     </Box>
   );
+}
+
+// The menu grows from the actual chevron, even after a live layout reorder.
+// The leading edge reaches out ahead of the body. Closing uses one spring
+// for every axis, so the glass returns to the key as a single shape.
+const menuSprings = {
+  reach: glassSpring(2 * Math.PI / 0.43, 0.53),
+  size: glassSpring(2 * Math.PI / 0.33, 1),
+  across: glassSpring(2 * Math.PI / 0.54, 0.72),
+  content: glassSpring(2 * Math.PI / 0.94, 0.82),
+};
+const closeSpring = glassSpring(2 * Math.PI / 0.56, 0.9);
+type MenuPhase = 'home' | 'opening' | 'open' | 'closing';
+
+function useMediaMenu(width: number, height: number, anchor: number, phase: MenuPhase, setPhase: (phase: MenuPhase) => void) {
+  const expanded = phase === 'opening' || phase === 'open';
+  const target = Number(expanded);
+  const { entrance } = useSpring({ from: { entrance: 0 }, entrance: 1, config: { duration: 160 } });
+  const { reach, size, across, content } = useSpring({
+    reach: target, size: target, across: target, content: target,
+    config: key => expanded ? menuSprings[key as keyof typeof menuSprings] : closeSpring,
+    onChange: ({ value }) => {
+      if (phase === 'opening' && value.content >= 0.7) setPhase('open');
+      if (phase === 'closing' && value.content < 0.01) setPhase('home');
+    },
+  });
+  const left = springTo([reach, size], (edge, body) =>
+    Math.round(anchor * (1 - body) + Math.min(anchor, 80) * (body - edge)));
+  const inset = across.to(t => Math.round(7 * (1 - t)));
+  const reveal = content.to(t => saturate((t - 0.3) / 0.4));
+  return {
+    homeOpacity: springTo([entrance, content], (alpha, t) => alpha * (1 - saturate(t / 0.3))),
+    surfaceOpacity: springTo([content, reveal], (t, visible) => saturate(t / 0.12) * (1 - visible)),
+    clip: {
+      left, top: inset, height: inset.to(y => height - 2 * y),
+      width: size.to(t => Math.round(56 + (width - 56) * t)),
+    },
+    // Counter the clip's motion so every key stays anchored at its final x.
+    controls: { left: left.to(x => -x), top: inset.to(y => -y), opacity: reveal },
+  };
 }
 
 interface RightBtn {
   key: string;
   icon: React.ReactElement;
   width: number;
-  color: string;
-  activeColor: string;
+  tint?: string;
+  selected?: boolean;
   onClick: () => void;
   onLongPress?: () => void;
   onTouchStart?: (x: number, y: number) => void;
@@ -133,45 +159,44 @@ interface RightBtn {
   onTouchEnd?: (x: number, y: number) => void;
 }
 
-/** Thin vertical divider between collapsed cluster buttons. */
-function Separator() {
-  return <Box style={{ width: SELECTED_THEME.borderWidth, backgroundColor: SELECTED_THEME.border }} />;
-}
+/** The eye button's content: closed eye while idle, open eye + countdown
+ *  during a session, and a red eye-off after the daemon crashed with a session
+ *  up (VERIFY-CLAUDE-PHASE-4's design note) until the next tap opens the layer.
+ *  Polls status every 5 s while visible; the countdown ticks locally between
+ *  polls. */
+function EyeBtnContent() {
+  const status = useInsomniaStatus();
+  const [now, setNow] = useState(() => Date.now());
+  const [crashAcked] = useAtom(insomniaCrashSeenAtom);
 
-/** A single collapsed-cluster button, with selectable rounded corners. */
-function ClusterBtn({ btn, leftRound, rightRound , width }: {width?:number; btn: RightBtn; leftRound?: boolean; rightRound?: boolean }) {
-  return (
-    <Button
-      // The button's BAR_LAYOUT id. Inert on the panel; sceneToSvg() emits it
-      // as data-id so external tools can address this exact widget.
-      id={btn.key}
-      width={width}
-      color={btn.color}
-      activeColor={btn.activeColor}
-      onClick={btn.onClick}
-      onLongPress={btn.onLongPress}
-      onTouchStart={btn.onTouchStart}
-      onTouchMove={btn.onTouchMove}
-      onTouchEnd={btn.onTouchEnd}
-      style={{
-        flexGrow:width?undefined:1,
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      {btn.icon}
-    </Button>
-  );
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  if (status?.state === 'active') {
+    const countdown = formatCountdown(status.endsAt, now) ?? '∞';
+    return (
+      <Box style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+        <LuEye style={{ width: 20, height: 20 }} stroke="#8fd4ff" />
+        <Text color="#60a5fa" fontSize={14} fontFamily="IosevkaTerm Nerd Font">{countdown}</Text>
+      </Box>
+    );
+  }
+  const lastEnded = status?.lastEnded;
+  const unseenCrash = lastEnded?.reason === 'crashed' && lastEnded.at > crashAcked;
+  return <LuEyeOff style={iconStyle} stroke={unseenCrash ? SELECTED_THEME.error : keyInk} />;
 }
 
 const BASE_BTNS: Omit<RightBtn, 'onClick'>[] = [
-  { key: 'back',       icon: <FaChevronLeft style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />, width: 40 ,color:SELECTED_THEME.surface , activeColor:SELECTED_THEME.surfaceVariant},
-  { key: 'volume',     icon: <MdVolumeUp     style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />, width: 120 , color:SELECTED_THEME.surface , activeColor:SELECTED_THEME.surfaceVariant},
-  { key: 'brightness', icon: <MdWbSunny      style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />, width: 120 , color:SELECTED_THEME.surface , activeColor:SELECTED_THEME.surfaceVariant},
-  { key: 'linux',      icon: <CiWavePulse1        style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />, width: 120 , color:SELECTED_THEME.surface , activeColor:SELECTED_THEME.surfaceVariant},
-  { key: 'playpause',  icon: <BsWindowDock    style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />, width: 120 , color:SELECTED_THEME.surface , activeColor:SELECTED_THEME.surfaceVariant},
-  { key: 'screenshot', icon: <FaCamera        style={{ width: ICON_SIZE, height: ICON_SIZE }} fill="#fbbf24" stroke="none" />, width: 120 , color:SELECTED_THEME.surface , activeColor:SELECTED_THEME.surfaceVariant},
-  { key: 'snake',      icon: <MdSportsEsports style={{ width: ICON_SIZE, height: ICON_SIZE }} fill="#4ade80" stroke="none" />, width: 120 , color:SELECTED_THEME.surface , activeColor:SELECTED_THEME.surfaceVariant},
+  { key: 'back',       width: 56,  icon: <LuChevronLeft style={iconStyle} stroke={keyInk} /> },
+  { key: 'volume',     width: 120, icon: <LuVolume2 style={iconStyle} stroke="#c1e4ff" />, tint: '#50aaff' },
+  { key: 'brightness', width: 120, icon: <LuSun style={iconStyle} stroke="#ffe398" />, tint: '#ffb84d' },
+  { key: 'linux',      width: 120, icon: <LuActivity style={iconStyle} stroke="#a9f2fa" />, tint: '#51cddd' },
+  { key: 'playpause',  width: 120, icon: <LuDock style={iconStyle} stroke="#e0d7ff" />, tint: '#ac8afa' },
+  { key: 'screenshot', width: 120, icon: <LuCamera style={iconStyle} stroke="#ffd172" />, tint: '#ffa94f' },
+  { key: 'snake',      width: 120, icon: <LuGamepad2 style={iconStyle} stroke="#89f8bf" />, tint: '#45dc9a' },
+  { key: 'eye',        width: 118, icon: <EyeBtnContent /> },
 ];
 
 const EQ_BAR_W = 4;
@@ -194,7 +219,7 @@ function EqBar({ h, dur, delay, playing }: { h: number; dur: number; delay: numb
     return () => { op.stop(); };
   }, [playing, op, dur, delay]);
 
-  return <animated.Box style={{ width: EQ_BAR_W, height: h, opacity: op, backgroundColor: SELECTED_THEME.textPrimary, borderRadius: 2 }} />;
+  return <animated.Box style={{ width: EQ_BAR_W, height: h, opacity: op, backgroundColor: keyInk, borderRadius: 2 }} />;
 }
 
 function EqualizerIcon({ playing }: { playing: boolean }) {
@@ -231,11 +256,11 @@ export default function SplittedLayout({ width, height, children, path }: {
   const layout = useLayout();
   const { show: showMedia, loading: mediaLoading, players } = useMediaPlayers();
   const [isMediaMprisListPinned, setIsMediaMprisListPinned] = useAtom(mediaMprisListPinnedAtom);
+  const [, setCrashAcked] = useAtom(insomniaCrashSeenAtom);
   const mediaPlaying = useMemo(() => players.some(p => p.state.status === 'Playing'), [players]);
   const { setVolume, syncVolume } = useVolumeControl();
   const { setBrightness } = useDisplayBrightnessControl();
   const setAudioTrackAnchor = useSetAtom(audioTrackAnchorAtom);
-  const [isAnimating,setIsAnimating] = useState(false)
   // Long-press-and-drag on the volume/brightness buttons: the touch never
   // leaves the button's registered gesture (layer swaps don't retarget an
   // in-progress touch), so the whole hold-then-slide-left/right gesture is
@@ -244,12 +269,12 @@ export default function SplittedLayout({ width, height, children, path }: {
   const volTouchXRef = useRef(0);
   const brightDragRef = useRef<{ x: number; v: number } | null>(null);
   const brightTouchXRef = useRef(0);
-  const [mediaExpanded, setMediaExpanded] = useState(false);
+  const [mediaPhase, setMediaPhase] = useState<MenuPhase>('home');
   const mediaBtns: RightBtn[] = useMemo(() => {
     // Dispatch each button's action by its key, not its position, so reordering
     // BASE_BTNS can't silently wire a button to the wrong action.
     const actions: Record<string, () => void> = {
-      back:       () => setMediaExpanded(e => !e),
+      back:       () => setMediaPhase('opening'),
       linux:      () => go('systembar', 'slide-up'),
       volume:     () => { setAudioTrackAnchor(null); go('audio-slider', 'fade'); },
       brightness: () => go('brightness-slider', 'fade'),
@@ -258,6 +283,7 @@ export default function SplittedLayout({ width, height, children, path }: {
       // runs it inside the user's session, with its XDG_RUNTIME_DIR).
       screenshot: () => launch('sh', ['-c', SCREENSHOT_CMD]),
       snake:      () => go('games', 'slide-left'), // gamepad opens the games menu (Snake/Dino/Piano/Pong)
+      eye:        () => { setCrashAcked(Date.now()); go('insomnia', 'fade'); }, // tapping the eye acknowledges the crashed-session indication
     };
     // Config-driven order (BAR_LAYOUT): resolve ids → BASE_BTNS entries, wire actions.
     const base: RightBtn[] = resolveRightButtons(layout).map(b => ({ ...b, onClick: actions[b.key] ?? (() => {}) }));
@@ -312,7 +338,7 @@ export default function SplittedLayout({ width, height, children, path }: {
         setVolume(nv);
         volDragRef.current = { x, v: nv };
       };
-      volumeBtn.onTouchEnd = () => { volDragRef.current = null; };
+      volumeBtn.onTouchEnd = () => { volDragRef.current = null; setAudioTrackAnchor(null); };
     }
     const brightnessBtn = base.find(b => b.key === 'brightness');
     if (brightnessBtn) {
@@ -346,10 +372,10 @@ export default function SplittedLayout({ width, height, children, path }: {
     if (showMedia) {
       base.splice(1, 0, {
         key: 'media',
-        icon: <EqualizerIcon playing={mediaPlaying} />,
+        icon: <EqualizerIcon playing={mediaPlaying && mediaPhase === 'home'} />,
         width: 120,
-        color: isMediaMprisListPinned ? SELECTED_THEME.overlay : SELECTED_THEME.surface,
-        activeColor: isMediaMprisListPinned ? SELECTED_THEME.surfaceVariant : SELECTED_THEME.surfaceVariant,
+        tint: SELECTED_THEME.primary,
+        selected: isMediaMprisListPinned,
         // Just toggle the pin — the navigation effect below reacts to the
         // change and drives the left panel (no manual go() here, which would
         // fire the fade twice).
@@ -359,23 +385,21 @@ export default function SplittedLayout({ width, height, children, path }: {
     if (CUSTOM_LAYER.showButton) {
       base.push({
         key: 'customlayer',
-        icon: <FaGrip style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />,
+        icon: <LuGrid2X2 style={iconStyle} stroke={keyInk} />,
         width: 50,
-        color: SELECTED_THEME.surface,
-        activeColor: SELECTED_THEME.surfaceVariant,
         onClick: () => go('custom-layer', 'slide-up'),
       });
     }
 
     return base;
-  }, [ showMedia, isMediaMprisListPinned, activeClass, mediaPlaying, layout]);
+  }, [showMedia, isMediaMprisListPinned, activeClass, mediaPlaying, mediaPhase, layout]);
 
-  // Right panel width depends on the visible buttons + 3px gaps. When the media
-  // tools are expanded it springs out to fill whatever the left panel leaves.
-  const wrapperPad = SELECTED_THEME.borderWidth;
-  const rightW = wrapperPad * 2 + mediaBtns.reduce((sum, b) => sum + b.width, 0) + (mediaBtns.length - 1) * 2;
-  const leftW = width - rightW - 20;
-
+  const gap = 2;
+  const rightW = mediaBtns.reduce((sum, b) => sum + b.width, 0) + Math.max(0, mediaBtns.length - 1) * gap;
+  const leftW = Math.max(0, width - rightW - 20);
+  const beforeChevron = mediaBtns.slice(0, Math.max(0, mediaBtns.findIndex(btn => btn.key === 'back')));
+  const anchor = width - rightW + beforeChevron.reduce((x, btn) => x + btn.width + gap, 0);
+  const menu = useMediaMenu(width, height, anchor, mediaPhase, setMediaPhase);
 
   const leftTargetRef = useRef<SplittedLeftLayerName | null>(null);
   useEffect(() => {
@@ -388,30 +412,20 @@ export default function SplittedLayout({ width, height, children, path }: {
         ? 'mediaMprisList'
         : resolveLeftSideLayerByClass(activeClass);
 
-    // When the media panel finished animating back (isAnimating → false) the
-    // routed left host may have swapped layers behind `children(leftW, height)`
-    // while it was hidden behind the expanded panel — `leftTargetRef` still
-    // matches the intended target, so the guard below would skip navigating.
-    // Reconcile against the host's LIVE current layer: if it drifted from the
-    // target, steer it back. Deferred a tick so the sibling RouteBranch's
-    // re-registration effect (which runs after ours) has re-registered the
-    // fresh host first.
-    if (target === leftTargetRef.current && !isAnimating) {
+    // A nested host can re-register after this effect during a panel change.
+    if (target === leftTargetRef.current) {
       const t = setTimeout(() => {
         const current = routerAt(path)?.current;
         if (current && current !== target) go(`${path}/${target}`, 'fade');
       }, 0);
       return () => clearTimeout(t);
     }
-    // Skip redundant navigation: while pinned the target stays put across
-    // window changes, and two windows of the same kind resolve to one layer.
-    if (target === leftTargetRef.current) return;
     leftTargetRef.current = target;
     // go() queues this until the target actually mounts if it hasn't yet
     // (e.g. this very first run, before splitted's own nested host has
     // registered itself) — no need to wait for it here ourselves.
     go(`${path}/${target}`, 'fade');
-  }, [activeClass, isMediaMprisListPinned, path, isAnimating, layout.pinnedLeft]);
+  }, [activeClass, isMediaMprisListPinned, path, layout.pinnedLeft]);
 
   useEffect(() => {
     if (mediaLoading) return;
@@ -420,103 +434,49 @@ export default function SplittedLayout({ width, height, children, path }: {
     setIsMediaMprisListPinned(false);
   }, [showMedia, mediaLoading, isMediaMprisListPinned]);
 
-
-  const btnByKey = (key: string) => mediaBtns.find(b => b.key === key);
-
   return (
-    <Box style={{ justifyContent: 'space-between', flex: 1, gap: mediaExpanded ? 0 : 0 }}>
-      <Box style={{ flexDirection: 'row', alignItems: 'center', gap: 2 ,flex:1  }}>
-        {children(leftW, height)}
-      </Box>
-
-        <Box
-        style={{ overflow: 'hidden',
-            flexDirection: 'row', 
-             width: mediaExpanded ? width  :width/1.7,
-              justifyContent: 'flex-end'
-            }}
-      >
-           <motion.Box
-          initial={{width:0}}
-           animate={{ width: mediaExpanded ? [0,(width/1.7),width]  :[ 0 ]  }} 
-        transition={{ duration: [150,mediaExpanded?150:0,150] }}
-          style={{   backgroundColor:"#000" , height:height , position:"absolute" , right: 2  ,top:0,zIndex:-1
-
-          }}>
-            <Button
-              width={40}
-              color={"#000"}
-              activeColor={"#000"}
-              onClick={() => setMediaExpanded(false)}
-              style={{marginHorizontal:20, alignItems: 'center', justifyContent: 'center', borderTopLeftRadius: 10, borderBottomLeftRadius: 10 }}
+    <Box style={{ flex: 1, overflow: 'hidden' }}>
+      {/* Keep the active application mounted while the media tray is in use. */}
+      <animated.Box style={{ flex: 1, left: mediaPhase === 'open' ? -width : 0, opacity: menu.homeOpacity }}>
+        <Box style={{ width: leftW, overflow: 'hidden' }}>{children(leftW, height)}</Box>
+        <Box style={{ position: 'absolute', right: 0, top: 0, width: rightW, height, gap }}>
+          {mediaBtns.map(btn => (
+            <GlassButton
+              key={btn.key}
+              id={btn.key}
+              width={btn.width}
+              tint={btn.tint}
+              selected={btn.selected}
+              onClick={btn.onClick}
+              onLongPress={btn.onLongPress}
+              onTouchStart={btn.onTouchStart}
+              onTouchMove={btn.onTouchMove}
+              onTouchEnd={btn.onTouchEnd}
             >
-              <MdCancel style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-            </Button>
-            <MediaToolPanel  iconSize={30} />
-          </motion.Box>  
-
-
-
-          
-         {  <motion.Box
-        
-        initial={{width:rightW , opacity:1}}
-        animate={{
-           width:mediaExpanded? [width/1.7, 120 , width/1.7] : [rightW],
-           opacity:mediaExpanded? [0.1, 0] : [1],
-        }}
-        
-        animateOnMount={false}
-        transition={[
-          { tension: 400, friction: 28 },
-          { tension: 400, friction: 28 },
-          { duration: 0 },
-        ]}
-        onAnimationStart={() => setIsAnimating(true)}
-         onAnimationComplete={() => setIsAnimating(false)}
-
-        style={{ 
-          borderWidth:SELECTED_THEME.borderWidth,
-          padding:SELECTED_THEME.borderWidth,
-          borderRadius:10,
-          borderColor:SELECTED_THEME.border,
-          
-          overflow:"hidden",
-          flexDirection: 'row' ,
-          justifyContent:"flex-end",
-            // display:!isAnimating&&mediaExpanded? "none":undefined ,
-             backgroundColor:SELECTED_THEME.surface,
-             ...(mediaExpanded&&!isAnimating?{zIndex:-10,
-          position:"absolute",
-          height,
-          right:2,}:{})
-             
-             }}>
-           {/* Config-driven order (BAR_LAYOUT): map mediaBtns in resolved order.
-               Special-cased entries: back keeps width 40 + leftRound, playpause
-               collapses when media is expanded, customlayer stays rightmost with
-               rightRound. Everything else renders in BAR_LAYOUT.rightButtons
-               order with separators between. */}
-           {mediaBtns.filter(b => b.key !== 'customlayer').map((b, i) => {
-              const first = i === 0;
-              const last = i === mediaBtns.filter(x => x.key !== 'customlayer').length - 1 && !btnByKey('customlayer');
-              const width = b.key === 'back' ? 40 : (b.key === 'playpause' && mediaExpanded ? 120 : undefined);
-              return (
-                <React.Fragment key={b.key}>
-                  {i > 0 && <Separator />}
-                  <ClusterBtn btn={b} width={width} leftRound={first} rightRound={last} />
-                </React.Fragment>
-              );
-            })}
-            {btnByKey('customlayer') && (
-              <>
-                <Separator />
-                <ClusterBtn btn={btnByKey('customlayer')!} rightRound />
-              </>
-            )}
-          </motion.Box>} 
-      </Box>
-
+              {btn.icon}
+            </GlassButton>
+          ))}
+        </Box>
+      </animated.Box>
+      {mediaPhase !== 'home' && <>
+        {/* The registry hit-tests layout boxes even when clipped or transparent.
+            Block the home keys and the gaps between groups during expansion. */}
+        <Button color="transparent" activeColor="transparent" style={{ position: 'absolute', width, height }} />
+        <animated.Box style={{ position: 'absolute', borderRadius: 27, overflow: 'hidden', ...menu.clip }}>
+          <animated.Box style={{ position: 'absolute', width: '100%', height: '100%', opacity: menu.surfaceOpacity }}>
+            <GlassSurface />
+          </animated.Box>
+          <animated.Box style={{ position: 'absolute', width, height, gap, ...menu.controls }}>
+            <GlassButton width={60} style={{ marginRight: 16 }} onClick={() => setMediaPhase('closing')}>
+              <LuX style={iconStyle} stroke={keyInk} />
+            </GlassButton>
+            <MediaToolPanel iconSize={32} />
+          </animated.Box>
+        </animated.Box>
+        {mediaPhase !== 'open' && (
+          <Button color="transparent" activeColor="transparent" style={{ position: 'absolute', width, height }} />
+        )}
+      </>}
     </Box>
   );
 }

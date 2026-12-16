@@ -22,6 +22,18 @@ export interface GestureRegion {
   onTouchEnd?:   (x: number, y: number) => void;
   /** Gesture became a drag/scroll — reset pressed visuals, no tap will fire. */
   onTouchCancel?: () => void;
+  id?: string;
+  barOffExit?: boolean;
+}
+
+export function isBarOffExit(r: GestureRegion): boolean {
+  return Boolean(
+    r.barOffExit ||
+    r.id === 'barOffExit' ||
+    r.id === 'eye' ||
+    r.node?.id === 'barOffExit' ||
+    r.node?.id === 'eye'
+  );
 }
 
 export interface TapRegion {
@@ -30,6 +42,8 @@ export interface TapRegion {
   width: number;
   height: number;
   handler: () => void;
+  id?: string;
+  barOffExit?: boolean;
 }
 
 export interface SwipeRegion {
@@ -61,6 +75,7 @@ export class TouchRegistry {
   private shiftX  = 0;
   private shiftY  = 0;
   private locked  = false;
+  private barOff  = false;
 
   constructor(private readonly getRoot: () => RootContainer | null = () => null) {}
 
@@ -78,12 +93,17 @@ export class TouchRegistry {
   /** Block new gesture starts (e.g. during layer transitions). */
   setLocked(v: boolean): void { this.locked = v; }
 
+  /** Set Bar-off mode: touch events and hit tests only interact with the eye exit target. */
+  setBarOff(v: boolean): void { this.barOff = v; }
+
   // ── Tap regions (backward compat) ──────────────────────────────────────────
 
   register(id: symbol, region: TapRegion): void {
     this.regions.set(id, {
       x: region.x, y: region.y, width: region.width, height: region.height,
       onClick: region.handler,
+      id: region.id,
+      barOffExit: region.barOffExit,
     });
   }
 
@@ -115,6 +135,15 @@ export class TouchRegistry {
     this.touchOrigin     = { x: lx, y: ly };
     this.activeRegion    = null;
     this.activeScrollKey = null;
+
+    if (this.barOff) {
+      const hit = this.findHit(x, y);
+      if (hit && isBarOffExit(hit)) {
+        this.activeRegion = hit;
+        hit.onTouchStart?.(lx, ly);
+      }
+      return;
+    }
 
     // Hit-test from the display top down in TRUE paint (z) order, mirroring the
     // serializer: at each box, children paint as [negative-z absolutes (z asc)],
@@ -256,6 +285,11 @@ export class TouchRegistry {
       }
     }
 
+    if (this.barOff) {
+      this.touchOrigin = null;
+      return;
+    }
+
     // Dispatch scroll end with momentum velocity
     if (this.activeScrollKey !== null) {
       const r = this.swipeRegions.get(this.activeScrollKey);
@@ -273,28 +307,64 @@ export class TouchRegistry {
     this.touchOrigin = null;
     const dx = lx - sx;                  // both corrected — delta is accurate
 
-const regions = [...this.swipeRegions.values()];
+    const regions = [...this.swipeRegions.values()];
 
-for (const r of regions) {
-  const b = r;
+    for (const r of regions) {
+      const b = r;
 
-  if (sx < b.x || sx >= b.x + b.width) continue;
+      if (sx < b.x || sx >= b.x + b.width) continue;
 
-  const threshold = b.threshold ?? 80;
+      const threshold = b.threshold ?? 80;
 
-  if (Math.abs(dx) < threshold) continue;
+      if (Math.abs(dx) < threshold) continue;
 
-  if (dx < 0) b.onSwipeLeft?.(Math.abs(dx));
-  else        b.onSwipeRight?.(dx);
-}
-
-
-
+      if (dx < 0) b.onSwipeLeft?.(Math.abs(dx));
+      else        b.onSwipeRight?.(dx);
+    }
   }
 
   /** Legacy one-shot hit-test — fires tap/onClick only, no gesture tracking. */
   hitTest(x: number, y: number): void {
     this.touchStart(x, y);
+  }
+
+  /**
+   * Returns the topmost hit gesture region, or undefined if none hit.
+   */
+  findHit(x: number, y: number): GestureRegion | undefined {
+    if (this.locked) return undefined;
+    const lx = x - this.shiftX;
+    const ly = y - this.shiftY;
+    const root   = this.getRoot();
+    const byNode = new Map<BoxNode, GestureRegion>();
+    const noNode: GestureRegion[] = [];
+    for (const r of this.regions.values()) {
+      if (r.node) byNode.set(r.node, r);
+      else noNode.push(r);
+    }
+    if (root) {
+      const region = hitTestScene(root, byNode, lx, ly);
+      if (region) return region;
+      return firstHitting(noNode, lx, ly);
+    }
+    return firstHitting([...this.regions.values()], lx, ly);
+  }
+
+  /**
+   * Whether a registered target (button) sits at the display-space point —
+   * the same region discovery as touchStart (pixel shift undone, z order),
+   * but with no state changes.
+   */
+  hasHit(x: number, y: number): boolean {
+    return this.findHit(x, y) !== undefined;
+  }
+
+  /**
+   * Whether the topmost hit target is explicitly the Bar-off eye exit button.
+   */
+  hasHitBarOffExit(x: number, y: number): boolean {
+    const region = this.findHit(x, y);
+    return region !== undefined && isBarOffExit(region);
   }
 }
 

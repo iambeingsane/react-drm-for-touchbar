@@ -18,7 +18,7 @@ import { exportLayoutFile, parseLayoutFile } from './layoutFile.ts';
 import { configText } from '../../../shared/layoutConfig.ts';
 import type { ActionsState, AppPreview, BarLayout, ConfigBackup, LayoutSchema, LiveState, SavedPreset, ScreenState } from '../../../shared/types.ts';
 
-export type Mode = 'use' | 'edit';
+export type Mode = 'use' | 'edit' | 'dock';
 
 /** Edit mode always previews an app (its left panel is what gets arranged). */
 const DEFAULT_EDIT_APP = 'vscode';
@@ -221,7 +221,12 @@ export function useEditor() {
   }, []);
 
   const goScreen = useCallback(async (to: string) => {
-    try { setScreen(await api.goScreen(to)); } catch (e) { toast.error(errorText(e)); }
+    try {
+      const s = await api.goScreen(to);
+      setScreen(s);
+    } catch (e) {
+      toast.error(errorText(e));
+    }
   }, []);
 
   const withSelected = useCallback((fn: (s: EditState, id: string) => EditState) => {
@@ -270,7 +275,13 @@ export function useEditor() {
     }
   }, [loadLayout]);
 
-  const setMode = useCallback((m: Mode) => { setModeState(m); if (m === 'use') setSelected(null); }, []);
+  const setMode = useCallback((m: Mode) => {
+    setModeState(m);
+    if (m === 'use') setSelected(null);
+    if (m === 'dock') {
+      void api.goScreen('dock').then(s => setScreen(s)).catch(() => {});
+    }
+  }, []);
   const setPreviewApp = useCallback((id: string | null) => { setPreviewAppState(id); setSelected(null); }, []);
   const setRealActions = useCallback(async (real: boolean) => {
     try { setActions(await api.setActions(real)); toast(real ? 'Real actions on — taps now press keys and launch apps.' : 'Actions simulated again.'); }

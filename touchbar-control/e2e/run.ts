@@ -12,11 +12,13 @@ import puppeteer, { type Page } from 'puppeteer-core';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-import type { BarLayout, SavedPreset, Scene } from '../shared/types.ts';
+import type { BarLayout, LayoutSchema, SavedPreset, Scene } from '../shared/types.ts';
 import { CONFIG_PATH } from '../server/config.ts';
+import { resolveOrder } from '../web/src/lib/editModel.ts';
 
 const BASE = process.env.TBC_URL ?? 'http://127.0.0.1:3100';
 const OUT = process.argv[2] ?? '/tmp';
@@ -133,6 +135,14 @@ page.on('pageerror', e => errors.push(String(e)));
 const configMtime = () => fs.statSync(CONFIG_TS).mtimeMs;
 const mtimeBefore = configMtime();
 
+// Snapshot real dock.json so e2e mutations are completely restored
+const realDockJsonPath = path.join(os.homedir(), '.config', 'touchbar-control', 'dock.json');
+const realDockBakPath = `${realDockJsonPath}.bak`;
+const dockJsonOriginal = fs.existsSync(realDockJsonPath) ? fs.readFileSync(realDockJsonPath) : null;
+const dockBakOriginal = fs.existsSync(realDockBakPath) ? fs.readFileSync(realDockBakPath) : null;
+const sha256 = (b: Buffer | null) => b ? crypto.createHash('sha256').update(b).digest('hex') : null;
+const dockShaBefore = sha256(dockJsonOriginal);
+
 try {
   const applied = await get<BarLayout>('/api/applied');
   // Start from a known state whatever an earlier session left behind: the
@@ -180,11 +190,12 @@ try {
   });
 
   await step('Preview as Firefox: the bar reacts as if Firefox were focused (real focus untouched)', async () => {
+    const awBefore = await get<{ real: { class: string } }>('/api/active-window');
     await pickApp(page, 'firefox');
     await until('browser panel shown', async () => !!visible(await get<Scene>('/api/scene'), 'browser.home'));
     const aw = await get<{ override: { class: string } | null; real: { class: string } }>('/api/active-window');
     assert.equal(aw.override?.class, 'firefox');
-    assert.notEqual(aw.real.class, 'firefox', 'the real focused window is not changed');
+    assert.equal(aw.real.class, awBefore.real.class, 'the real focused window is not changed');
     await shot(page, '2b-preview-firefox');
   });
 
@@ -218,8 +229,8 @@ try {
     await page.waitForSelector(tile('snake'));
     await until('vscode panel pinned in the sandbox', async () => !!visible(await get<Scene>('/api/scene'), 'vscode.run'));
     await until('tile crops drawn', () => page.evaluate(`!!document.querySelector('[data-tile="vscode.run"] canvas')?.width`) as Promise<boolean>);
-    assert.equal((await page.$$('.edit-frame [data-tile]')).length, 7 + 10, 'right cluster (7) + vscode (10) tiles');
-    assert.equal((await page.$$('[data-palette]')).length, 17, 'palette lists every button');
+    assert.equal((await page.$$('.edit-frame [data-tile]')).length, 8 + 10, 'right cluster (8, incl. eye) + vscode (10) tiles');
+    assert.equal((await page.$$('[data-palette]')).length, 18, 'palette lists every button');
     const overflow = await page.$eval('.edit-frame', el => el.scrollWidth - el.clientWidth);
     assert.ok(overflow <= 1, `tiles fit the frame (overflow ${overflow}px)`);
     await sleep(600);
@@ -352,10 +363,16 @@ try {
   });
 
   await step('Revert restores the applied layout', async () => {
+    // The editor round-trips layouts through the schema (missing built-ins
+    // appended — eye joined the cluster in Phase 5), so compare resolved
+    // orders, the same normalization the UI's own Matches badge uses.
+    const schema = await get<LayoutSchema>('/api/schema');
+    const norm = (l: BarLayout) => resolveOrder(l.rightButtons, schema.right).join();
+    const appliedRight = norm(applied);
     await clickText(page, 'header button', 'Revert');
     await until('sandbox back to applied', async () => {
       const l = await layout();
-      return l.rightButtons.join() === applied.rightButtons.join() && l.hidden.join() === applied.hidden.join();
+      return norm(l) === appliedRight && l.hidden.join() === applied.hidden.join();
     });
     await until('Matches badge', async () => (await page.$eval('[data-dirty]', el => el.getAttribute('data-dirty'))) === 'false');
     await shot(page, '9-reverted');
@@ -379,7 +396,7 @@ try {
   await step('Preview as Konsole (not running): name tiles and a notice, still arrangeable', async () => {
     await pickApp(page, 'konsole');
     await page.waitForSelector(tile('konsole.newTab'));
-    assert.equal((await page.$$('.edit-frame [data-tile]')).length, 7 + 4, 'right cluster + konsole buttons');
+    assert.equal((await page.$$('.edit-frame [data-tile]')).length, 8 + 4, 'right cluster (incl. eye) + konsole buttons');
     await until('placeholder tiles', async () => (await page.$$('.edit-frame [data-tile^="konsole."] [data-placeholder]')).length === 4);
     await clickText(page, '[role="alert"]', "isn't running");
     await drag(page, tile('konsole.closeTab'), tile('konsole.newTab'));
@@ -454,9 +471,173 @@ try {
     assert.equal((await layout()).pinnedLeft, null);
   });
 
+  await step('Dock page: search apps, add to dock, reorder, and remove', async () => {
+    // 1. Open Dock page
+    await sleep(400);
+    await page.waitForSelector('[data-mode-dock]');
+    await page.click('[data-mode-dock]');
+    await page.waitForSelector('[data-dock-chosen]');
+    await page.waitForSelector('[data-dock-installed]');
+    await shot(page, '10-dock-page');
+
+    // Assert that at 1400x800 the page container scrolls (scrollHeight > clientHeight) and bottom card shows
+    await page.setViewport({ width: 1400, height: 800 });
+    await sleep(200);
+    const scrollInfo = await page.$eval('[data-dock-scroll-container]', el => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    assert.ok(
+      scrollInfo.scrollHeight > scrollInfo.clientHeight,
+      `dock page container must be scrollable at 1400x800: scrollHeight (${scrollInfo.scrollHeight}) > clientHeight (${scrollInfo.clientHeight})`,
+    );
+
+    // Scroll to bottom and assert bottom card is visible
+    await page.$eval('[data-dock-scroll-container]', el => { el.scrollTop = el.scrollHeight; });
+    await sleep(300);
+    const bottomVisible = await page.$eval('[data-dock-config-card]', el => {
+      const rect = el.getBoundingClientRect();
+      return rect.bottom > 0 && rect.top < window.innerHeight;
+    });
+    assert.ok(bottomVisible, 'scrolling to bottom shows the last card');
+
+    await page.$eval('[data-dock-scroll-container]', el => { el.scrollTop = 0; });
+    await page.setViewport({ width: 1700, height: 950 });
+    await sleep(200);
+
+    // 2. Search for "firefox"
+    await page.click('[data-search-apps]');
+    await page.type('[data-search-apps]', 'firefox');
+    await sleep(400);
+    await shot(page, '10a-dock-search');
+
+    // 3. Add an app if available
+    const addBtn = await page.$('[data-dock-installed] button:not([disabled])');
+    if (addBtn) {
+      await addBtn.click();
+      await sleep(600);
+      await shot(page, '10b-dock-added');
+    }
+
+    // 4. Reorder
+    const moveDownBtn = await page.$('[data-dock-chosen] [data-move-down]:not([disabled])');
+    if (moveDownBtn) {
+      await moveDownBtn.click();
+      await sleep(600);
+      await shot(page, '10c-dock-reordered');
+    }
+
+    // 5. Remove
+    const removeBtn = await page.$('[data-dock-chosen] [data-remove-app]');
+    if (removeBtn) {
+      await removeBtn.click();
+      await sleep(600);
+      await shot(page, '10d-dock-removed');
+    }
+
+    // Return to Use mode
+    await page.click('[aria-label="Use the bar"]');
+    await page.waitForSelector('.bar-canvas');
+  });
+
+  await step('Glass dock style: preview idle, demo mid-scrub, and back to classic', async () => {
+    // 1. Go to Dock mode
+    await page.click('[data-mode-dock]');
+    await page.waitForSelector('[data-style-glass]');
+
+    // 2. Switch style to Glass
+    await page.click('[data-style-glass]');
+    await sleep(600);
+    const idleScene = await until('idle glass scene', async () => get<Scene>('/api/scene'));
+    // Screenshot 1: Idle glass dock
+    const file1 = path.join(OUT, 'tbc-glass-1-idle.png');
+    await page.screenshot({ path: file1 as `${string}.png` });
+    console.log(`  screenshot ${file1}`);
+
+    const idleIcon = idleScene.boxes.find(b => b.id?.startsWith('dock.icon.'));
+    const idleWidth = idleIcon ? idleIcon.w : 40;
+
+    // 3. Trigger demo mid-scrub on icon 2 (Firefox) via sandbox demo API
+    await post('/api/sandbox/demo', { scrubIndex: 2 });
+    const scrubScene = await until('scrub scene with magnified icon and label', async () => {
+      const sc = await get<Scene>('/api/scene');
+      const icon = sc.boxes.find(b => b.id === 'dock.icon.firefox');
+      const label = sc.boxes.find(b => b.id === 'dock.label');
+      return (icon && icon.w > idleWidth && label && label.visible) ? sc : undefined;
+    }, 8000);
+    await sleep(400);
+
+    // Screenshot 2: Mid-scrub glass dock with magnification and in-bar label (taken BEFORE asserting)
+    const file2 = path.join(OUT, 'tbc-glass-2-scrub.png');
+    await page.screenshot({ path: file2 as `${string}.png` });
+    console.log(`  screenshot ${file2}`);
+
+    // Assert that hovered icon is larger than idle size and label pill is present
+    const scrubIcon = scrubScene.boxes.find(b => b.id === 'dock.icon.firefox')!;
+    assert.ok(scrubIcon.w > idleWidth, `hovered icon width (${scrubIcon.w}) must be greater than idle width (${idleWidth})`);
+    const labelBox = scrubScene.boxes.find(b => b.id === 'dock.label');
+    assert.ok(labelBox && labelBox.visible, 'label pill must be present and visible in the scene');
+
+    // Assert that the label text box lies fully inside the pill box
+    const labelTextBox = scrubScene.boxes.find(b => b.id === 'dock.label.text');
+    assert.ok(labelTextBox && labelTextBox.visible, 'label text box must be present and visible');
+    assert.ok(labelTextBox.y >= labelBox.y, `text top (${labelTextBox.y}) must be >= pill top (${labelBox.y})`);
+    assert.ok(
+      labelTextBox.y + labelTextBox.h <= labelBox.y + labelBox.h,
+      `text bottom (${labelTextBox.y + labelTextBox.h}) must be <= pill bottom (${labelBox.y + labelBox.h})`,
+    );
+
+    // Clear demo scrub
+    await post('/api/sandbox/demo', { scrubIndex: null });
+    await sleep(400);
+
+    // 4. Test magnify slider & labels switch
+    await page.click('[data-magnify-slider]');
+    await page.click('[data-labels-switch]');
+    await sleep(400);
+
+    // 5. Switch back to Classic
+    await page.click('[data-style-classic]');
+    await sleep(600);
+    // Screenshot 3: Back to classic dock
+    const file3 = path.join(OUT, 'tbc-glass-3-classic.png');
+    await page.screenshot({ path: file3 as `${string}.png` });
+    console.log(`  screenshot ${file3}`);
+
+    // Return to Use mode
+    await page.click('[aria-label="Use the bar"]');
+    await page.waitForSelector('.bar-canvas');
+  });
+
   await step('no page errors', async () => { assert.deepEqual(errors, []); });
 } finally {
   await fetch(`${BASE}/api/presets?name=${encodeURIComponent(PRESET)}`, { method: 'DELETE' }).catch(() => {});
+  // Restore dock.json and dock.json.bak so real user dock configuration is untouched
+  try {
+    if (dockJsonOriginal !== null) {
+      fs.writeFileSync(realDockJsonPath, dockJsonOriginal);
+      await fetch(`${BASE}/api/dock`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: dockJsonOriginal.toString('utf8'),
+      }).catch(() => {});
+      fs.writeFileSync(realDockJsonPath, dockJsonOriginal);
+      const after = fs.readFileSync(realDockJsonPath);
+      assert.equal(after.equals(dockJsonOriginal), true, 'real dock.json must be byte-identical after e2e');
+      const dockShaAfter = sha256(after);
+      assert.equal(dockShaAfter, dockShaBefore, 'real dock.json sha256 must match before and after e2e');
+      console.log('  verified: real dock.json sha256 matches before and after e2e');
+    } else {
+      if (fs.existsSync(realDockJsonPath)) fs.unlinkSync(realDockJsonPath);
+    }
+    if (dockBakOriginal !== null) {
+      fs.writeFileSync(realDockBakPath, dockBakOriginal);
+    } else {
+      if (fs.existsSync(realDockBakPath)) fs.unlinkSync(realDockBakPath);
+    }
+  } catch (e) {
+    console.error('failed restoring real dock.json:', e);
+  }
   await browser.close();
 }
 

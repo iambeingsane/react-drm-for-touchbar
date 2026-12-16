@@ -145,7 +145,18 @@ function scanApps(): AppInfo[] {
     }
   }
 
-  return Array.from(byId.values()).sort((a, b) =>
+  const byNameCmd = new Map<string, AppInfo>();
+  for (const app of byId.values()) {
+    const key = `${app.name.toLowerCase()}::${path.basename(app.command).toLowerCase()}`;
+    const existing = byNameCmd.get(key);
+    if (!existing) {
+      byNameCmd.set(key, app);
+    } else if (!existing.iconSrc && app.iconSrc) {
+      byNameCmd.set(key, app);
+    }
+  }
+
+  return Array.from(byNameCmd.values()).sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
   );
 }

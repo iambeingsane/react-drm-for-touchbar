@@ -12,6 +12,7 @@ import type { DrawCommand } from '../scene/serialize';
 import { computeLayoutYoga, loadYogaEngine, yogaReady } from '../scene/layout-yoga';
 import { resolveInheritance } from '../scene/inherit';
 import { TouchRegistry, TouchRegistryContext } from '../input/touch-registry';
+import { createActivityGate, type ActivityGate } from './activityGate';
 import { LayoutContext } from '../scene/layout-context';
 import { DisplaySizeContext, NativeDrawContext } from '../scene/display-context';
 import type { NativeDraw } from '../scene/display-context';
@@ -35,7 +36,7 @@ export interface RenderOptions {
   dimSecs?: number;
   /**
    * Additional seconds after dim before the screen goes fully off (step 2).
-   * Defaults to the same value as dimSecs.
+   * Defaults to dimSecs. Set to 0 to stay dim and keep touch input awake.
    */
   offSecs?: number;
   /** @deprecated  Use dimSecs instead. */
@@ -79,6 +80,19 @@ export interface RenderOptions {
    * the open forever on the INPUT_RETRY_MS cadence, logging a warning each time.
    */
   touchEnabled?: boolean;
+
+  /** Test hook: supply a custom TouchReader instance or factory. */
+  touchReaderFactory?: (opts: { width: number; height: number }) => {
+    startWithGestures(cb: {
+      onTouchStart: (x: number, y: number) => void;
+      onTouchMove: (x: number, y: number) => void;
+      onTouchEnd: (x: number, y: number) => void;
+    }): void;
+    stop(): void;
+  };
+
+  /** Test hook: spy or mock backlight writes. */
+  backlightSink?: (val: number) => void;
 }
 
 export interface RenderResult {
@@ -111,6 +125,16 @@ export interface RenderResult {
    * was dimmed or off.  Call this from keyboard / custom input handlers.
    */
   wake: () => void;
+
+  /**
+   * Bar-off mode (Phase 5): with `false`, keyboard/pointer/lid activity no
+   * longer wakes the bar and the idle dim→off countdown stops (an off
+   * backlight of 0 makes the panel ignore taps); the Touch Bar backlight dims
+   * to its lowest NON-zero level. Only a touch landing on a registered target
+   * (the eye button) wakes. `true` restores normal behavior and the active
+   * backlight level.
+   */
+  setActivityWake: (enabled: boolean) => void;
 
   /**
    * Quiesce before system sleep: stop rendering and idle watchers and close
@@ -196,9 +220,10 @@ function openEvdevStream(
 
   return () => {
     active = false;
-    // Close the fd from the main thread — workers share the process fd table,
-    // so this unblocks the readSync with EBADF and lets the worker exit cleanly.
-    // Without this, process.exit() hangs waiting for the blocked worker threads.
+    // Note: On Linux, closing workerFd from the main thread does NOT interrupt
+    // a worker thread blocked in read(2). The worker remains blocked until the next
+    // input event, so the app's shutdown path uses process.kill(process.pid, 'SIGKILL')
+    // rather than process.exit() which would hang waiting to join blocked workers.
     if (workerFd !== null) { try { fs.closeSync(workerFd); } catch {} workerFd = null; }
     worker.terminate();
   };
@@ -436,11 +461,11 @@ class Backlight {
   private tbMax:    number;
   private dispFile: string | null;
   private dispMax:  number;
-  private lidClosed = false;
+  lidClosed = false;
   private activeHwLevel = 2; // raw level currently written while active
   private settleTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor() {
+  constructor(private backlightSink?: (val: number) => void) {
     this.tbDir   = findBacklightDir(TB_BACKLIGHT_NAMES);
     this.tbFile  = this.tbDir ? `${this.tbDir}/brightness` : null;
     this.tbMax   = this.tbDir ? readInt(`${this.tbDir}/max_brightness`) : 0;
@@ -459,6 +484,10 @@ class Backlight {
   }
 
   private write(value: number): void {
+    if (this.backlightSink) {
+      this.backlightSink(Math.round(value));
+      return;
+    }
     // Self-heal: if the node is absent (not yet re-enumerated after resume) try
     // to re-resolve it before giving up, so writes start landing the instant the
     // HID backlight interface re-appears instead of no-op'ing until next resume.
@@ -479,7 +508,10 @@ class Backlight {
 
   setLid(closed: boolean): void {
     this.lidClosed = closed;
-    if (closed) this.write(0);
+    if (closed) {
+      this.stopSettle();
+      this.write(0);
+    }
   }
 
   // level: 0 | 1 | 2 — raw hardware level (3 states only)
@@ -496,6 +528,7 @@ class Backlight {
    */
   dim(): boolean {
     if (this.lidClosed) return false;
+    this.stopSettle();
     const dimLevel = Math.max(1, Math.round((this.tbMax || 2) * 0.2)); // = 1 for tbMax=2
     if (this.activeHwLevel <= dimLevel) return false; // already at or below dim level
     this.write(dimLevel);
@@ -533,6 +566,7 @@ class Backlight {
    */
   onVerified(adaptive: boolean, level: 0 | 1 | 2): void {
     this.stopSettle();
+    if (this.lidClosed) return;
     const deadline = Date.now() + SETTLE_WINDOW_MS;
     const apply = (): void => {
       this.on(adaptive, level);
@@ -541,10 +575,10 @@ class Backlight {
       // Stop once the panel confirms the level, or after the window expires.
       // Past the window the self-healing write() is the safety net: the next
       // wake()/dim() re-resolves the node and lands the write anyway.
-      if (settled || Date.now() > deadline) this.stopSettle();
+      if (this.backlightSink || settled || Date.now() > deadline) this.stopSettle();
     };
+    this.settleTimer = setInterval(apply, SETTLE_INTERVAL_MS);
     apply();
-    if (!this.settleTimer) this.settleTimer = setInterval(apply, SETTLE_INTERVAL_MS);
   }
 
   private stopSettle(): void {
@@ -574,7 +608,7 @@ export function render(
   const adaptive     = options.adaptiveBrightness ?? false;
   const activeLevel  = options.activeBrightness ?? 2;
   const touchEnabled = options.touchEnabled ?? true;
-  const backlight = new Backlight();
+  const backlight = new Backlight(options.backlightSink);
 
   const container: RootContainer = {
     type: 'root',
@@ -821,12 +855,18 @@ export function render(
     }
   }
 
+  let activity: ActivityGate;
+
   function clearTimers(): void {
     if (dimTimer) { clearTimeout(dimTimer); dimTimer = null; }
     if (offTimer) { clearTimeout(offTimer); offTimer = null; }
   }
 
   function startIdleTimers(): void {
+    // Bar off (Phase 5b defence in depth): never arm idle timers while the
+    // bar is off. Bar off must never reach backlight 0.
+    if (activity && !activity.isEnabled()) return;
+
     // Throttle re-arming: wake() calls this on every touch/pointer event,
     // including every touchmove of a fast drag — resetting the same
     // multi-second timer dozens of times a second changes nothing observable.
@@ -839,13 +879,17 @@ export function render(
     if (dimMs <= 0) return;
 
     dimTimer = setTimeout(() => {
+      if (activity && !activity.isEnabled()) return;
       state = 'dim';
       // Dim via hardware LED only — content unchanged on screen.
       // backlight.dim() is a no-op (returns false) when activeBrightness is
       // already at or below the dim level, so the user's chosen level is respected.
       backlight.dim();
 
+      // At hardware level 0 the T2 panel can no longer report a wake tap.
+      if (offMs === 0) return;
       offTimer = setTimeout(() => {
+        if (activity && !activity.isEnabled()) return;
         state = 'off';
         backlight.off();
         display.render([{ cmd: 'clear', r: 0, g: 0, b: 0 }]);
@@ -855,12 +899,12 @@ export function render(
   }
 
   function wake(): void {
-    if (suspended) return; // reconnecting input during sleep is not activity
+    if (suspended || backlight.lidClosed) return;
     const wasInactive = state !== 'active';
     const wasOff = state === 'off';
     state = 'active';
     clearTimers();
-    if (wasOff || wasInactive) backlight.on(adaptive, activeLevel);
+    if (wasInactive) backlight.onVerified(adaptive, activeLevel);
     if (wasOff) {
       renderCurrent(true); // screen was cleared to black — force a repaint past the dedup cache
       startShiftTimer();   // idempotent — no-op if suspend() already restarted it via resume()
@@ -868,18 +912,33 @@ export function render(
     startIdleTimers();
   }
 
+  // ── Bar-off activity gate (Phase 5) ──────────────────────────────────────
+  // While the user has turned the bar off, keyboard/pointer/lid activity must
+  // not wake it; only a tap on a registered target (the dim eye) may. See
+  // setActivityWake in the returned API.
+  activity = createActivityGate(wake);
+
   function onLid(closed: boolean): void {
     backlight.setLid(closed);
     if (closed) {
-      // Lid closed — blank screen, keep idle timers running
+      // The next lid-open must repaint even if we closed while fully active.
+      clearTimers();
+      stopShiftTimer();
+      state = 'off';
       display.render([{ cmd: 'clear', r: 0, g: 0, b: 0 }]);
+    } else if (!activity.isEnabled()) {
+      // Restore the dim eye so the user can leave intentional Bar off.
+      state = 'active';
+      backlight.onVerified(false, 1);
+      startShiftTimer();
+      renderCurrent(true);
     } else {
-      // Lid opened — treat as activity
-      wake();
+      activity.activity();
     }
   }
 
-  backlight.on(adaptive, activeLevel);
+  // A service restart on resume can precede the HID backlight by seconds.
+  backlight.onVerified(adaptive, activeLevel);
   if (dimMs > 0) startIdleTimers();
   // ──────────────────────────────────────────────────────────────────────────
 
@@ -908,9 +967,7 @@ export function render(
     null,
   );
 
-  let latestEl: React.ReactNode = element;
   function doUpdate(el: React.ReactNode): void {
-    latestEl = el;
     const wrapped = React.createElement(
       TouchRegistryContext.Provider, { value: registry },
       React.createElement(DisplaySizeContext.Provider, { value: { width: display.width, height: display.height } },
@@ -923,11 +980,13 @@ export function render(
   }
 
   doUpdate(element);
-  // yoga loads async (ESM/WASM); commits before then are skipped, so re-commit
-  // the latest tree once the engine is up.
+  // A static tree can skip reconciliation when given the same element again.
+  // Paint the committed scene directly once Yoga can measure it.
   if (!yogaReady()) {
     loadYogaEngine()
-      .then(() => doUpdate(latestEl))
+      .then(() => {
+        if (!layoutValid) container._onCommit?.();
+      })
       .catch(err => log.error('layout engine failed to load:', err));
   }
 
@@ -937,16 +996,64 @@ export function render(
   // way — suspend()/resume() release and re-open its fd so we never hold it
   // across the teardown — while its onKey listener persists throughout.
   let stopLid     = watchLid(onLid);
-  let stopPointer = dimMs > 0 ? watchPointer(wake) : () => {};
+  let stopPointer = dimMs > 0 ? watchPointer(() => activity.activity()) : () => {};
   let stopKeyboard  = () => {};
   const ownKeyboardWatch = dimMs > 0 && !options.keyboardReader;
   if (ownKeyboardWatch) {
-    stopKeyboard = watchKeyboard(wake);
+    stopKeyboard = watchKeyboard(() => activity.activity());
   } else if (dimMs > 0 && options.keyboardReader) {
     // Reuse the caller's KeyboardReader — no second fd open.
     stopKeyboard = options.keyboardReader.onKey((_code, value) => {
-      if (value === 1) wake(); // key-down = activity
+      if (value === 1) activity.activity(); // key-down = activity
     });
+  }
+
+  // ── Shared touch handlers (API + physical TouchReader) ───────────────────
+  // Both paths must follow the exact same Bar-off rules: while Bar off is on,
+  // only a touch that hits the eye target (barOffExit) is forwarded; all other
+  // touches and gestures are dropped completely. Idle timers stay disarmed and
+  // the panel stays dim (never 0) while Bar off is active.
+  let touchTrackingEye = false;
+
+  function handleTouchStart(x: number, y: number): void {
+    if (!activity.isEnabled()) {
+      const isEye = registry.hasHitBarOffExit(x, y);
+      if (!isEye) {
+        touchTrackingEye = false;
+        clearTimers();
+        backlight.dim();
+        return;
+      }
+      touchTrackingEye = true;
+      activity.touchStart(x, y, true);
+      registry.touchStart(x, y);
+      clearTimers();
+      backlight.dim();
+      return;
+    }
+    touchTrackingEye = false;
+    activity.touchStart(x, y, registry.hasHit(x, y));
+    registry.touchStart(x, y);
+  }
+
+  function handleTouchMove(x: number, y: number): void {
+    if (!activity.isEnabled()) {
+      if (!touchTrackingEye) return;
+    }
+    activity.touchMove();
+    registry.touchMove(x, y);
+  }
+
+  function handleTouchEnd(x: number, y: number): void {
+    if (!activity.isEnabled()) {
+      if (!touchTrackingEye) return;
+      touchTrackingEye = false;
+      activity.touchEnd();
+      registry.touchEnd(x, y);
+      return;
+    }
+    activity.touchEnd();
+    registry.touchEnd(x, y);
   }
 
   // Open the Touch Bar touchpad. Wrapped so suspend() can drop its fd and
@@ -959,11 +1066,13 @@ export function render(
     if (!touchEnabled) return;
     if (touchRetryTimer) { clearTimeout(touchRetryTimer); touchRetryTimer = null; }
     try {
-      const touchDevice = new TouchReader({ width: display.width, height: display.height });
+      const touchDevice = options.touchReaderFactory
+        ? options.touchReaderFactory({ width: display.width, height: display.height })
+        : new TouchReader({ width: display.width, height: display.height });
       touchDevice.startWithGestures({
-        onTouchStart: (x, y) => { wake(); registry.touchStart(x, y); },
-        onTouchMove:  (x, y) => { registry.touchMove(x, y); },
-        onTouchEnd:   (x, y) => { registry.touchEnd(x, y); },
+        onTouchStart: (x, y) => handleTouchStart(x, y),
+        onTouchMove:  (x, y) => handleTouchMove(x, y),
+        onTouchEnd:   (x, y) => handleTouchEnd(x, y),
       });
       stopTouch = () => { touchDevice.stop(); stopTouch = () => {}; };
       log.info('touch device ready');
@@ -1005,12 +1114,14 @@ export function render(
     state = 'active';
     startShiftTimer(); // idempotent — no-op if already running
     stopLid = watchLid(onLid);
-    stopPointer = dimMs > 0 ? watchPointer(wake) : () => {};
-    if (ownKeyboardWatch) stopKeyboard = watchKeyboard(wake);
+    stopPointer = dimMs > 0 ? watchPointer(() => activity.activity()) : () => {};
+    if (ownKeyboardWatch) stopKeyboard = watchKeyboard(() => activity.activity());
     else options.keyboardReader?.resume(); // re-open the caller's kbd fd closed in suspend()
     startTouch(); // re-open the touch fd against the re-enumerated node
-    backlight.onVerified(adaptive, activeLevel); // retry until the panel confirms — HID backlight re-binds late
-    startIdleTimers();
+    if (activity.isEnabled() && !backlight.lidClosed) {
+      backlight.onVerified(adaptive, activeLevel);
+      startIdleTimers();
+    }
     renderCurrent(true); // display was closed during suspend — force a repaint past the dedup cache
     log.info('resumed');
   }
@@ -1019,6 +1130,7 @@ export function render(
     unmount: () => {
       setRepaint(null);
       reconciler.updateContainer(null, root, null, null);
+      container._onCommit = undefined;
       if (pendingFlush) { clearTimeout(pendingFlush); pendingFlush = null; }
       clearTimers();
       stopShiftTimer();
@@ -1031,10 +1143,27 @@ export function render(
     },
     update: doUpdate,
     hitTest:    (x, y) => registry.hitTest(x, y),
-    touchStart: (x, y) => { wake(); registry.touchStart(x, y); },
-    touchMove:  (x, y) => { wake(); registry.touchMove(x, y); },
-    touchEnd:   (x, y) => { wake(); registry.touchEnd(x, y); },
+    touchStart: (x, y) => handleTouchStart(x, y),
+    touchMove:  (x, y) => handleTouchMove(x, y),
+    touchEnd:   (x, y) => handleTouchEnd(x, y),
     wake,
+    setActivityWake: (enabled: boolean) => {
+      registry.setBarOff(!enabled);
+      if (enabled) {
+        // Exit Bar off: wake re-arms the idle timers, then restore the user's
+        // active backlight level (Bar off had dimmed the panel to its lowest
+        // non-zero level — wake alone would not re-brighten an 'active' state).
+        activity.setEnabled(true);
+        backlight.onVerified(adaptive, activeLevel);
+      } else {
+        // Enter Bar off: no dim→off countdown (the off level 0 makes the
+        // panel silently ignore taps — the eye could never be tapped to exit),
+        // and the Touch Bar backlight to its lowest NON-zero level.
+        clearTimers();
+        activity.setEnabled(false);
+        backlight.dim();
+      }
+    },
     toSvg: (opts: { background?: string } = {}) =>
       // Layout is rebuilt on commit; before the first one there is nothing
       // meaningful to serialize.

@@ -1,0 +1,70 @@
+#!/bin/bash
+# insomnia-power — the only privileged code Insomnia has.
+#
+#   insomnia-power save     record every CPU's governor + EPP, then switch to
+#                           powersave / EPP "power"
+#   insomnia-power restore  write the recorded values back, delete the state
+#                           file; without a state file this is a no-op
+#
+# Idempotent (a second save keeps the ORIGINAL values), reads no input, and
+# anything but save|restore exits 2. Installed to /usr/local/sbin/ by the user
+# (see insomnia/root/sudoers-insomnia); the daemon calls it via `sudo -n`.
+set -eu
+
+# INSOMNIA_SYSFS redirects /sys AND the state file's directory — it is read
+# only by the test harness; without it the real paths are used.
+SYS="${INSOMNIA_SYSFS:-/sys}"
+if [ -n "${INSOMNIA_SYSFS:-}" ]; then
+  STATE="$INSOMNIA_SYSFS/run/insomnia-power.state"
+else
+  STATE="/run/insomnia-power.state"
+fi
+CPUS="$SYS/devices/system/cpu"
+
+if [ "$#" -ne 1 ]; then
+  echo "usage: insomnia-power save|restore" >&2
+  exit 2
+fi
+
+case "$1" in
+  save)
+    # Idempotent: with a state file present the originals are already recorded
+    # — saving again must not clobber them with "powersave".
+    if [ ! -e "$STATE" ]; then
+      : > "$STATE"
+      for cpu_dir in "$CPUS"/cpu[0-9]*; do
+        [ -d "$cpu_dir/cpufreq" ] || continue
+        gov=$(cat "$cpu_dir/cpufreq/scaling_governor")
+        epp=''
+        if [ -e "$cpu_dir/cpufreq/energy_performance_preference" ]; then
+          epp=$(cat "$cpu_dir/cpufreq/energy_performance_preference")
+        fi
+        printf '%s %s %s\n' "$cpu_dir" "$gov" "$epp" >> "$STATE"
+      done
+      for cpu_dir in "$CPUS"/cpu[0-9]*; do
+        [ -d "$cpu_dir/cpufreq" ] || continue
+        echo powersave > "$cpu_dir/cpufreq/scaling_governor"
+        if [ -e "$cpu_dir/cpufreq/energy_performance_preference" ]; then
+          echo power > "$cpu_dir/cpufreq/energy_performance_preference"
+        fi
+      done
+    fi
+    ;;
+  restore)
+    if [ -e "$STATE" ]; then
+      while read -r cpu_dir gov epp; do
+        if [ -d "$cpu_dir/cpufreq" ]; then
+          echo "$gov" > "$cpu_dir/cpufreq/scaling_governor"
+          if [ -n "$epp" ] && [ -e "$cpu_dir/cpufreq/energy_performance_preference" ]; then
+            echo "$epp" > "$cpu_dir/cpufreq/energy_performance_preference"
+          fi
+        fi
+      done < "$STATE"
+      rm -f "$STATE"
+    fi
+    ;;
+  *)
+    echo "usage: insomnia-power save|restore" >&2
+    exit 2
+    ;;
+esac

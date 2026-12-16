@@ -1,0 +1,19 @@
+// Let members of the "wheel" group restart (only restart) the Touch Bar
+// service without a password, so touchbar-control's Apply can bring the bar up
+// with the new config.
+//
+// Narrow on purpose: this grants no other verb, no other unit and no root
+// shell. Restarting a unit you already control is the whole point, and
+// `systemctl restart` on a service whose ExecStart is fixed is not privilege
+// escalation on its own. Everything else about the unit stays root-only.
+//
+// Installed by packaging/install-recovery.sh to
+// /etc/polkit-1/rules.d/50-react-drm-restart.rules.
+polkit.addRule(function (action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" &&
+      action.lookup("unit") == "react-drm.service" &&
+      action.lookup("verb") == "restart" &&
+      subject.local && subject.active && subject.isInGroup("wheel")) {
+    return polkit.Result.YES;
+  }
+});

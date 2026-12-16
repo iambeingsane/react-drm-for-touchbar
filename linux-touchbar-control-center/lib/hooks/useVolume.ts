@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { useAtom } from 'jotai';
 import { volumeAtom } from '@/store/volume';
 import { applyVolume } from '@/lib/services/volume';
@@ -20,25 +19,13 @@ export function clampVolume(v: number): number {
  */
 export function useVolumeControl() {
   const [vol, setVol] = useAtom(volumeAtom);
-  const busyRef = useRef(false);
-  const queuedRef = useRef<number | null>(null);
-
-  function flush() {
-    if (busyRef.current || queuedRef.current === null) return;
-    const value = queuedRef.current;
-    queuedRef.current = null;
-    busyRef.current = true;
-    applyVolume(value, () => {
-      busyRef.current = false;
-      flush();
-    });
-  }
 
   function setVolume(v: number) {
     const clamped = clampVolume(v);
     setVol(clamped);
-    queuedRef.current = clamped;
-    flush();
+    // The service coalesces writes across both mounted layers and serializes
+    // them with L/R changes and mono routing transitions.
+    applyVolume(clamped, () => {});
   }
 
   // Reflects a value already applied externally (keyboard shortcut, another

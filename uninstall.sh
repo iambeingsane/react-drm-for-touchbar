@@ -21,6 +21,8 @@ UINPUT_MODULES_LOAD_FILE="/etc/modules-load.d/react-drm-uinput.conf"
 CONFIG_GUI_LAUNCHER="$HOME/.local/share/applications/react-drm-config-gui.desktop"
 TBC_SERVICE_FILE="$HOME/.config/systemd/user/touchbar-control.service"
 TBC_LAUNCHER="$HOME/.local/share/applications/touchbar-control.desktop"
+INSOMNIA_SERVICE_FILE="$HOME/.config/systemd/user/insomnia.service"
+INSOMNIA_CLI_LINK="$HOME/.local/bin/insomnia"
 
 GUI_MODE=0
 
@@ -93,7 +95,8 @@ confirm_uninstall() {
   cat <<'EOF'
 This removes the react-drm user service and udev rules and restores the
 firmware Touch Bar interface. It also removes the touchbar-control editor
-service and launchers, and the Touch Bar recovery services if installed.
+service and launchers, the Insomnia stay-awake service and CLI, and the
+Touch Bar recovery services if installed.
 
 Project files, npm dependencies, system packages and video/input group
 memberships are not removed.
@@ -157,9 +160,30 @@ remove_touchbar_control() {
   return 0
 }
 
+remove_insomnia() {
+  if [[ -e "$INSOMNIA_SERVICE_FILE" ]] ||
+    systemctl --user is-active --quiet insomnia.service 2>/dev/null ||
+    systemctl --user is-enabled --quiet insomnia.service 2>/dev/null; then
+    info "Stopping and disabling insomnia.service"
+    systemctl --user disable --now insomnia.service 2>/dev/null || true
+  fi
+
+  info "Running insomnia crash/state recovery"
+  if [[ -f "$SCRIPT_DIR/insomnia/dist/recover.js" ]]; then
+    node "$SCRIPT_DIR/insomnia/dist/recover.js" 2>/dev/null || true
+  elif [[ -x "$INSOMNIA_CLI_LINK" ]]; then
+    "$INSOMNIA_CLI_LINK" recover 2>/dev/null || true
+  fi
+
+  rm -f "$INSOMNIA_SERVICE_FILE"
+  rm -f "$INSOMNIA_CLI_LINK"
+  systemctl --user daemon-reload
+  return 0
+}
+
 # Only present after ./install.sh install --with-recovery.
 remove_recovery_hooks() {
-  [[ -e /etc/systemd/system/touchbar-recover.service || -e /usr/local/sbin/react-drm-recover ]] || return 0
+  [[ -e /etc/systemd/system/touchbar-recover.service || -e /usr/local/sbin/react-drm-recover || -e /usr/local/sbin/insomnia-power ]] || return 0
   info "Removing the Touch Bar recovery services"
   privileged "$SCRIPT_DIR/packaging/install-recovery.sh" --remove
 }
@@ -184,6 +208,7 @@ main() {
       [[ "${2:-}" == --gui ]] && GUI_MODE=1
       gui_phase uninstall start
       confirm_uninstall
+      remove_insomnia
       remove_touchbar_control
       remove_service
       remove_udev_rules

@@ -16,7 +16,7 @@ import {
 
 export const DISPLAY = {
   dimSecs:          30,   
-  offSecs:          60,   
+  offSecs:          0,    // Keep the T2 panel dim so it still accepts a wake tap.
   pixelShiftSecs:   300,  
   activeBrightness: 2,
   flushFps:         60,
@@ -256,7 +256,7 @@ export type DockApp = {
 export const DOCK = {
   iconSize:  48,    // px — icon glyph size
   slot:      54,    // px — square tap target per app
-  gap:       2,    // px — space between icons
+  gap:       16,   // px — space between icons (Phase 1 default)
   lift:      10,    // px — how far an icon rises while pressed (Plank bounce)
   icons: {
     // App icon theme resolution (used by the dock, and anything else that

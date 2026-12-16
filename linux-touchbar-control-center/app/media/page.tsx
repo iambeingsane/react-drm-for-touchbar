@@ -1,8 +1,8 @@
 import React from 'react';
 import path from 'path';
-import { Box, Button, KEY, Svg } from 'react-drm';
+import { Box, KEY, Svg } from 'react-drm';
+import { GlassButton, GlassButtonGroup } from '@/components/GlassButton';
 import {
-  MdClose,
   MdBrightness4, MdBrightness7,
   MdMicOff,
   MdSearch,
@@ -66,96 +66,77 @@ function ToolBtn({ onClick, children }: {
   onClick: () => void;
   children: React.ReactNode;
 }) {
-  return (
-    <Button
-      color={SELECTED_THEME.surface}
-      activeColor={SELECTED_THEME.surfaceVariant}
-      style={{ flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderColor: SELECTED_THEME.border, borderWidth: SELECTED_THEME.borderWidth }}
-      onClick={onClick}
-    >
-      {children}
-    </Button>
-  );
+  return <GlassButton style={{ flex: 1 }} onClick={onClick}>{children}</GlassButton>;
 }
 
 export default function MediaScreen({ width, height }: { width: number; height: number }) {
   return (
-    <Box style={{ flex: 1,gap: 30 }}>
-
+    <Box style={{ flex: 1, gap: 30 }}>
       <BackButton animation="slide-right" />
 
+      <GlassButtonGroup style={{ flexGrow: 2, gap: 6 }}>
+        <ToolBtn onClick={() => run('BrightnessDown')}>
+          <MdBrightness4 style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
 
+        <ToolBtn onClick={() => run('BrightnessUp')}>
+          <MdBrightness7 style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
+      </GlassButtonGroup>
+      <Box style={{ flexGrow: 1 }}>
+        <ToolBtn onClick={() => run('MicMute')}>
+          <MdMicOff style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
+      </Box>
+      <Box style={{ flexGrow: 1 }}>
+        <ToolBtn onClick={() => run('Search')}>
+          <MdSearch style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
+      </Box>
 
-      <Box style={{flexGrow:2 , gap:6}} >
+      <GlassButtonGroup style={{ flexGrow: 2, gap: 6 }}>
+        <ToolBtn onClick={() => run('IllumDown')}>
+          <Svg src={KBD_ILLUM_DOWN_ICON} width={ICON_SIZE} height={ICON_SIZE} />
+        </ToolBtn>
 
-      <ToolBtn onClick={() => run('BrightnessDown')}>
-        <MdBrightness4 style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
+        <ToolBtn onClick={() => run('IllumUp')}>
+          <Svg src={KBD_ILLUM_UP_ICON} width={ICON_SIZE} height={ICON_SIZE} />
+        </ToolBtn>
+      </GlassButtonGroup>
 
-      <ToolBtn onClick={() => run('BrightnessUp')}>
-        <MdBrightness7 style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-</Box>
-      <Box style={{flexGrow:1}} >
+      <GlassButtonGroup style={{ flexGrow: 3, gap: 6 }}>
+        <ToolBtn onClick={() => run('PreviousSong')}>
+          <MdSkipPrevious style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
 
-      <ToolBtn onClick={() => run('MicMute')}>
-        <MdMicOff style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-</Box>
-      <Box style={{flexGrow:1}} >
+        <ToolBtn onClick={() => run('PlayPause')}>
+          <MdPlayArrow style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
 
-      <ToolBtn onClick={() => run('Search')}>
-        <MdSearch style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-</Box>
+        <ToolBtn onClick={() => run('NextSong')}>
+          <MdSkipNext style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
+      </GlassButtonGroup>
 
-      <Box style={{flexGrow:2 , gap:6}}   >
+      <GlassButtonGroup style={{ flexGrow: 3, gap: 6 }}>
+        <ToolBtn onClick={() => run('Mute')}>
+          <MdVolumeOff style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
 
-      <ToolBtn onClick={() => run('IllumDown')}>
-        <Svg src={KBD_ILLUM_DOWN_ICON} width={ICON_SIZE} height={ICON_SIZE} />
-      </ToolBtn>
+        <ToolBtn onClick={() => run('VolumeDown')}>
+          <MdVolumeDown style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
 
-      <ToolBtn onClick={() => run('IllumUp')}>
-        <Svg src={KBD_ILLUM_UP_ICON} width={ICON_SIZE} height={ICON_SIZE} />
-      </ToolBtn>
-</Box>
+        <ToolBtn onClick={() => run('VolumeUp')}>
+          <MdVolumeUp style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
+      </GlassButtonGroup>
 
-      <Box style={{flexGrow:3 , gap:6}} >
-
-      <ToolBtn onClick={() => run('PreviousSong')}>
-        <MdSkipPrevious style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-
-      <ToolBtn onClick={() => run('PlayPause')}>
-        <MdPlayArrow style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-
-      <ToolBtn onClick={() => run('NextSong')}>
-        <MdSkipNext style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-</Box>
-
-      <Box style={{flexGrow:3 , gap:6}} >
-
-      <ToolBtn onClick={() => run('Mute')}>
-        <MdVolumeOff style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-
-      <ToolBtn onClick={() => run('VolumeDown')}>
-        <MdVolumeDown style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-
-      <ToolBtn onClick={() => run('VolumeUp')}>
-        <MdVolumeUp style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-</Box>
-
-      <Box style={{flexGrow: 1}} >
-
-      <ToolBtn onClick={() => run('AllApplications')}>
-        <MdApps style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-      </ToolBtn>
-</Box> 
+      <Box style={{ flexGrow: 1 }}>
+        <ToolBtn onClick={() => run('AllApplications')}>
+          <MdApps style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
+        </ToolBtn>
+      </Box>
 
     </Box>
   );

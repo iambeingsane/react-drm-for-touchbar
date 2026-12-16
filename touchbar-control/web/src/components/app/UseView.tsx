@@ -13,8 +13,8 @@ import type { Editor } from '@/lib/useEditor.ts';
 export default function UseView({ editor }: { editor: Editor }) {
   const recent = [...editor.actions.recent].reverse().slice(0, 8);
   return (
-    <div className="flex flex-1 flex-col gap-6 overflow-y-auto p-6 lg:p-8">
-      <Card>
+    <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6 lg:p-8">
+      <Card className="shrink-0">
         <CardHeader>
           <CardTitle className="text-xl">Your Touch Bar</CardTitle>
           <CardDescription className="text-base">
@@ -49,7 +49,7 @@ export default function UseView({ editor }: { editor: Editor }) {
         </CardFooter>
       </Card>
 
-      <Card>
+      <Card className="shrink-0">
         <CardHeader>
           <CardTitle>Simulated actions</CardTitle>
           <CardDescription>What the bar would have done — nothing was pressed or launched.</CardDescription>

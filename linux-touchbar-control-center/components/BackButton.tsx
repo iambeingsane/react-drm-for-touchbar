@@ -1,6 +1,6 @@
 import React from 'react';
-import { Button } from 'react-drm';
-import { MdCancel } from 'react-icons/md';
+import { LuX } from 'react-icons/lu';
+import { GlassButton } from '@/components/GlassButton';
 import { useLayers } from '@/layers';
 import type { LayerAnimation, SwitchOptions } from '@/layers';
 
@@ -15,13 +15,11 @@ export function BackButton({
 }) {
   const { go } = useLayers();
   return (
-    <Button
-      width={60} height={60}
-      color="#000" activeColor="#000"
-      style={{ alignItems: 'center', justifyContent: 'center' }}
+    <GlassButton
+      width={60} height={56}
       onClick={() => go(to, switchOptions ?? animation)}
     >
-      <MdCancel style={{ width: 32, height: 32 }} fill="#cccccc" stroke="none" />
-    </Button>
+      <LuX style={{ width: 28, height: 28 }} stroke="#edf4ff" />
+    </GlassButton>
   );
 }

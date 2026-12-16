@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState, useRef, useContext } from 'react';
 import type { LayerConfig } from '@/lib/routes/loadRoutes';
 
 export const layerConfig: LayerConfig = { animation: 'fade' };
-import { Box, Text, Button, Svg, LayoutContext, animated, useSpringValue } from 'react-drm';
+import { Box, Button, Text, Svg, LayoutContext, animated, useSpringValue } from 'react-drm';
+import { GlassButton, GlassButtonGroup } from '@/components/GlassButton';
+import { glassSpring, saturate } from '@/components/glassMotion';
 import type { BoxNode } from 'react-drm';
 import {
   MdSkipPrevious, MdPlayArrow, MdPause, MdSkipNext,
@@ -11,13 +13,12 @@ import { useMediaPlayers } from '@/lib/hooks/useMediaPlayers';
 import { useAlbumArt } from '@/lib/hooks/useAlbumArt';
 import { appIconSource } from 'react-drm';
 import { FONT } from '@/components/launcher/theme';
-import { SELECTED_THEME, withAlpha } from '@/lib/theme';
-import { BsBorderWidth } from 'react-icons/bs';
+import { SELECTED_THEME } from '@/lib/theme';
 
 const ACCENT: Record<string, string> = {
-  firefox: '#f9731666',
-  spotify: '#1db95466',
-  chrome:  '#4285f466',
+  firefox: '#f97316',
+  spotify: '#1db954',
+  chrome:  '#4285f4',
 };
 
 // Non-brand fallback accent for unknown players.
@@ -84,8 +85,7 @@ function Vinyl({ size, accent, artUrl, spinning }: { size: number; accent: strin
 
 type Player = ReturnType<typeof useMediaPlayers>['players'][number];
 
-const BG_CARD = SELECTED_THEME.surface; // each accordion item sits on this card background
-const SEP     = SELECTED_THEME.border; // divider between control buttons
+const selectionSpring = { ...glassSpring(14, 0.75), clamp: true };
 
 // Freedesktop icon name per player, resolved to a renderable <Svg> path once
 // (appIconSource memoises). Falls back to the album-art vinyl when not found.
@@ -105,18 +105,24 @@ function iconSrcFor(name: string): string | null {
 function AccordionItem({ player, isSel, expandedW, collapsedW, height, onSelect }: {
   player: Player; isSel: boolean; expandedW: number; collapsedW: number; height: number; onSelect: () => void;
 }) {
-  const w = useSpringValue(isSel ? expandedW : collapsedW, { config: { tension: 280, friction: 30 } });
-  useEffect(() => { w.start(isSel ? expandedW : collapsedW); }, [isSel, expandedW, collapsedW, w]);
+  const progress = useSpringValue(Number(isSel), { config: selectionSpring });
+  const [expanded, setExpanded] = useState(isSel);
+  useEffect(() => {
+    progress.start({
+      to: Number(isSel),
+      onRest: ({ finished }) => { if (finished) setExpanded(isSel); },
+    });
+  }, [isSel, progress]);
+  const w = progress.to(t => collapsedW + (expandedW - collapsedW) * t);
+  const changing = isSel !== expanded;
 
   const color   = ACCENT[player.name] ?? GENERIC_ACCENT;
-  const iconSz  = 38;
-  const vinylSz   = Math.round(height * 0.9);
-  const iconBox   = Math.round(height*0.8);  // collapsed tile app icon
-  const appIconSz = Math.round(height*0.8 ); // app icon shown in expanded row
+  const iconSz = 32;
+  const vinylSz = Math.round(height * 0.75);
+  const iconBox = Math.round(height * 0.66);
   const playing = player.state.status === 'Playing';
   const PlayIcon = playing ? MdPause : MdPlayArrow;
   const icon    = iconSrcFor(player.name);
-  const sepH    = Math.round(height );
 
   // Tap / drag anywhere on the bar to seek. Touch x is absolute, so map it
   // through the bar node's live layout box (same as Button hit-testing).
@@ -127,14 +133,10 @@ function AccordionItem({ player, isSel, expandedW, collapsedW, height, onSelect 
   const len      = player.state.length;
   const shownPos = dragUs ?? player.state.position; // show the drag preview while scrubbing
   const frac     = len > 0 ? Math.max(0, Math.min(1, shownPos / len)) : 0;
-  const barH     = height; // progress bar spans the full item height
-  // Bar fills the row remainder: total minus the fixed siblings + their gaps (8).
-  // Separators: icon|prev (only with an icon), prev|play, play|next.
-  const sepN     = icon ? 3 : 2;
-  const fixedW   = (icon ? appIconSz : 0) + 120 + 120 + 120 + vinylSz + sepN;
-  const childN   = (icon ? 1 : 0) + 3 /*controls*/ + sepN + 2 /*vinyl + bar*/;
-  const barW     = Math.max(60, Math.round(expandedW - fixedW - (childN - 1) * 8));
-  const fillW    = Math.round(barW * frac);
+  const iconWidth = icon ? collapsedW : 0;
+  const transportW = Math.min(360, Math.round((expandedW - iconWidth) * 0.48));
+  const barW = expandedW - iconWidth - transportW - 8;
+  const fillW = Math.round(barW * frac);
 
   const seekFrom = (tx: number, commit: boolean) => {
     const lb = barRef.current ? layoutCtx.current.get(barRef.current) : undefined;
@@ -145,63 +147,61 @@ function AccordionItem({ player, isSel, expandedW, collapsedW, height, onSelect 
   };
 
   return (
-    <animated.Box style={{borderWidth:SELECTED_THEME.borderWidth, borderColor:GENERIC_ACCENT ,  width: w, height, overflow: 'hidden', borderRadius: 10, backgroundColor: (playing && !isSel) ? color : BG_CARD, flexDirection: 'row', alignItems: 'center', justifyContent: isSel ? 'flex-start' : 'center', gap: 8, paddingLeft: 6, paddingRight: 6 }}>
-      {isSel ? (
-        <>
-          {/* app icon */}
-          {icon && <Svg src={icon} width={appIconSz} height={appIconSz} style={{ width: appIconSz, height: appIconSz }} />}
-          {icon && <Box style={{ width: 2, height: sepH*2, backgroundColor: withAlpha(SEP, 0.6) }} />}
-          {/* prev */}
-          <Button width={120} height={48} color="transparent" activeColor={SELECTED_THEME.surfaceVariant} style={{ alignItems: 'center', justifyContent: 'center', borderRadius: 6 }} onClick={player.previous}>
-            <MdSkipPrevious style={{ width: iconSz, height: iconSz }} fill={SELECTED_THEME.textPrimary} />
-          </Button>
-          <Box style={{ width: 1, height: sepH, backgroundColor: SEP }} />
-          {/* play/pause (icon tinted with the player accent) */}
-          <Button width={120} height={48} color="transparent" activeColor={SELECTED_THEME.surfaceVariant} onClick={player.playPause} style={{ alignItems: 'center', justifyContent: 'center', borderRadius: 6 }}>
-            <PlayIcon style={{ width: iconSz, height: iconSz }} fill={SELECTED_THEME.textPrimary} />
-          </Button>
-          <Box style={{ width: 1, height: sepH, backgroundColor: SEP }} />
-          {/* next */}
-          <Button width={120} height={48} color="transparent" activeColor={SELECTED_THEME.surfaceVariant} style={{ alignItems: 'center', justifyContent: 'center', borderRadius: 6 }} onClick={player.next}>
-            <MdSkipNext style={{ width: iconSz, height: iconSz }} fill={SELECTED_THEME.textPrimary} />
-          </Button>
-          <Box style={{ width: 1, height: sepH, backgroundColor: SEP }} />  
-          {/* flat progress bar — tap or drag to seek; track text sits inside */}
-          <Button
-            width={barW}
-            height={barH}
-            color="transparent"
-            activeColor="transparent"
-            onTouchStart={(tx) => seekFrom(tx, false)}
-            onTouchMove={(tx) => seekFrom(tx, false)}
-            onTouchEnd={(tx) => seekFrom(tx, true)}
-            onTouchCancel={() => setDragUs(null)}
-            style={{ borderRadius: 0 }}
-          >
-            <Box ref={barRef} style={{ width: barW, height: barH, position: 'relative', borderRadius: 0, overflow: 'hidden'}}>
-            
-          <Box style={{ height , width:vinylSz , position:"absolute",zIndex:2 ,alignItems:"center"}}>
-
-          <Vinyl size={height-2} accent={color} artUrl={player.state.artUrl} spinning={playing}  />
-          </Box>
-              {fillW > 0 && <Box style={{ position: 'absolute', left: vinylSz/2, top: 0, width: fillW - (vinylSz/2), height: barH, backgroundColor: color }} />}
-              <Box style={{ marginLeft: vinylSz, position: 'absolute', left: 0, top: 0, width: barW - (vinylSz), height: barH, flexDirection: 'column', justifyContent: 'center', paddingLeft: 10, paddingRight: 10,zIndex:-1 }}>
-                <Text style={{ color: SELECTED_THEME.textPrimary, fontSize: 15 }} fontFamily={FONT}>{player.state.title || 'Unknown'}</Text>
-                <Text style={{ color: SELECTED_THEME.textSecondary, fontSize: 12 }} fontFamily={FONT}>{player.state.artist}</Text>
+    <animated.Box style={{ width: w, height, overflow: 'hidden', borderRadius: height / 2 }}>
+      {(isSel || expanded) && (
+        <animated.Box style={{ width: expandedW, height, paddingLeft: iconWidth, alignItems: 'center', gap: 8,
+          opacity: progress.to(t => saturate(t * 3)) }}>
+          <GlassButtonGroup tint={color} style={{ width: transportW, height }}>
+            <GlassButton style={{ flex: 1 }} onClick={player.previous}>
+              <MdSkipPrevious style={{ width: iconSz, height: iconSz }} fill="#f5f5f7" />
+            </GlassButton>
+            <GlassButton style={{ flex: 1 }} onClick={player.playPause}>
+              <PlayIcon style={{ width: iconSz, height: iconSz }} fill="#f5f5f7" />
+            </GlassButton>
+            <GlassButton style={{ flex: 1 }} onClick={player.next}>
+              <MdSkipNext style={{ width: iconSz, height: iconSz }} fill="#f5f5f7" />
+            </GlassButton>
+          </GlassButtonGroup>
+          <GlassButton width={barW} height={height} tint={color}
+            onTouchStart={tx => seekFrom(tx, false)}
+            onTouchMove={tx => seekFrom(tx, false)}
+            onTouchEnd={tx => seekFrom(tx, true)}
+            onTouchCancel={() => setDragUs(null)}>
+            <Box ref={barRef} style={{ width: barW, height, alignItems: 'center', overflow: 'hidden' }}>
+              <Box style={{ position: 'absolute', left: 4, top: 4, width: barW - 8, height: height - 8,
+                borderRadius: 24, overflow: 'hidden', zIndex: -1 }}>
+                <Box style={{ width: Math.max(0, fillW - 4), height: height - 8, backgroundColor: color,
+                  opacity: dragUs === null ? 0.28 : 0.52 }} />
+              </Box>
+              <Box style={{ marginLeft: 8, width: vinylSz, height: vinylSz }}>
+                <Vinyl size={vinylSz} accent={color} artUrl={player.state.artUrl} spinning={playing} />
+              </Box>
+              <Box style={{ flex: 1, marginLeft: 10, marginRight: 20, flexDirection: 'column',
+                justifyContent: 'center', overflow: 'hidden' }}>
+                <Text style={{ color: '#f5f5f7', fontSize: 15 }} fontFamily={FONT}>{player.state.title || 'Unknown'}</Text>
+                {player.state.artist && <Text style={{ color: '#c2d0e2', fontSize: 12 }} fontFamily={FONT}>{player.state.artist}</Text>}
               </Box>
             </Box>
-          </Button>
-        </>
-      ) : (
-        // collapsed: a square app-icon tile; tap to expand. Falls back to the
-        // album-art vinyl when the app icon can't be resolved. When playing, the
-        // wrapper above is accent-tinted (full-bleed) so this tile stands out;
-        // the button itself stays transparent so that fill shows through.
-        <Button width={collapsedW - 12} height={height} color="transparent" activeColor={SELECTED_THEME.divider} onClick={onSelect} style={{ alignItems: 'center', justifyContent: 'center', borderRadius: 6 }}>
-          {icon
-            ? <Svg src={icon} width={iconBox} height={iconBox} style={{ width: iconBox, height: iconBox }} />
-            : <Vinyl size={vinylSz} accent={color} artUrl={player.state.artUrl} spinning={playing} />}
-        </Button>
+          </GlassButton>
+        </animated.Box>
+      )}
+      {(!isSel || !expanded) && (
+        <animated.Box style={{ position: 'absolute', width: collapsedW, height,
+          opacity: progress.to(t => saturate(1 - t * 3)) }}>
+          <GlassButton width={collapsedW} height={height} tint={color} selected={playing} onClick={onSelect}>
+            {!icon && <Vinyl size={vinylSz} accent={color} artUrl={player.state.artUrl} spinning={playing} />}
+          </GlassButton>
+        </animated.Box>
+      )}
+      {icon && (
+        <Box style={{ position: 'absolute', width: collapsedW, height, alignItems: 'center', justifyContent: 'center' }}>
+          <Svg src={icon} width={iconBox} height={iconBox} />
+        </Box>
+      )}
+      {/* Hit-testing includes clipped children. Cover the full transport and
+          seek range until the row has finished opening or closing. */}
+      {changing && (
+        <Button color="transparent" activeColor="transparent" style={{ position: 'absolute', width: expandedW, height }} />
       )}
     </animated.Box>
   );
@@ -232,7 +232,7 @@ export default function MediaMprisList({ width, height }: { width: number; heigh
   const expandedW  = Math.max(160, width - (players.length - 1) * collapsedW - gaps);
 
   return (
-    <Box style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 10 , backgroundColor:"#000" }}>
+    <Box style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
       {players.map((player) => (
         <AccordionItem
           key={player.service}

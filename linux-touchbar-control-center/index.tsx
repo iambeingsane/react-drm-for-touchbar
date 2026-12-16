@@ -4,6 +4,7 @@ import { KeyboardReader, PreviewDisplay, createDisplay, renderHot, resolveKeyCod
 import { DISPLAY, SCREENSHOT, SLEEP, ESC_KEY } from './lib/utils/configLoader';
 import { attachTouchBar, ensureTouchBarAttached, watchSleep } from '@/lib/services/suspend';
 import { startStallWatchdog, type StallWatchdog } from '@/lib/services/stallWatchdog';
+import { setRendererApi } from '@/lib/services/rendererApi';
 import { createLogger } from 'react-drm';
 import { startCustomLayer } from '@/lib/customLayer';
 import { getLayout, setLayout } from '@/lib/utils/layoutStore';
@@ -14,7 +15,11 @@ import { setActiveWindowOverride, getActiveWindowState } from '@/lib/activeWindo
 import { getActionsState, setRealActions } from '@/lib/services/sandboxActions';
 import { BAR_SCREENS, isBarScreen } from '@/lib/utils/screens';
 import { startLiveLayout } from '@/lib/services/liveLayout';
+import { startConfigHotReload } from '@/lib/services/configHotReload';
 import { go, routerAt } from '@/lib/routes/router-registry';
+import { stopSessionBusBridge } from '@/lib/utils/sessionBusBridge';
+import { startDockWatcher } from '@/lib/services/dockStore';
+import { getDemoScrubIndex, setDemoScrubIndex } from '@/lib/dock/demoStore';
 
 const log = createLogger('react-drm');
 
@@ -73,6 +78,14 @@ async function main() {
     snapshot: file => display.screenshot(file),
     wake: () => result.wake(),
   });
+  // And config.ts edits apply live too — the layout subset of it, no restart.
+  // Previews are excluded: the preview server already restarts the whole
+  // instance on a config change, and racing that with an in-place apply would
+  // be two writers to the same bar.
+  if (!isPreview) {
+    startConfigHotReload();
+  }
+  const stopDockWatcher = startDockWatcher();
 
   // Save what the touchbar currently shows as a PNG when all combo keys are
   // held. Fires once per press — re-arms only after a combo key is released.
@@ -105,8 +118,14 @@ async function main() {
     flushFps:         DISPLAY.flushFps,
     partialFlush:     DISPLAY.partialFlush,
     touchEnabled:     !isPreview,
+    backlightSink:    isPreview ? () => {} : undefined,
     //  adaptiveBrightness: true
   });
+
+  // Phase 5: the eye button's Bar-off mode talks to the renderer through this
+  // explicit bridge — layers never reach into renderer internals. Previews
+  // never enter Bar off, so leaving the bridge unset there is fine.
+  setRendererApi({ setActivityWake: enabled => result.setActivityWake(enabled) });
 
   // A blocked main thread cannot notice it is stuck: no timer, no SIGTERM
   // handler and no in-process guard runs while it is blocked. The watchdog
@@ -192,6 +211,15 @@ async function main() {
               return getActionsState();
             },
           },
+          '/demo': {
+            get: () => ({ scrubIndex: getDemoScrubIndex() }),
+            post: (body: unknown) => {
+              const b = body as { scrubIndex?: unknown } | null;
+              const idx = typeof b?.scrubIndex === 'number' ? b.scrubIndex : null;
+              setDemoScrubIndex(idx);
+              return { scrubIndex: idx };
+            },
+          },
         } : {}),
       },
       // Sandbox pages crop widgets out of frames; send each frame's own boxes
@@ -203,19 +231,31 @@ async function main() {
     }, () => result.toSvg());
   }
 
-  function shutdown() {
+  let shuttingDown = false;
+  function shutdown(signal = 'signal') {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`react-drm: shutting down (${signal})`);
+    setTimeout(() => process.kill(process.pid, 'SIGKILL'), 2000).unref();
+    try { stopSessionBusBridge(); } catch {}
+    try { watchdog.stop(); } catch {}
     try { customLayer.stop(); } catch {}
     try { liveLayout?.stop(); } catch {}
+    try { stopDockWatcher(); } catch {}
+    setRendererApi(null); // Bar off never outlives the process
     try { result.unmount(); } catch {}
-    process.kill(process.pid, 'SIGKILL');
+    // Re-raise TERM after the one-shot handler unregisters. This exits even
+    // with blocked evdev readers and systemd records a clean manual stop.
+    process.kill(process.pid, signal === 'SIGTERM' ? 'SIGTERM' : 'SIGKILL');
   }
 
-  process.on('SIGINT', shutdown);
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
 
   // When a game component sets stdin to raw mode, Ctrl+C is delivered as 0x03
   // instead of SIGINT. This handler catches it from any layer.
   if (process.stdin.isTTY) {
-    process.stdin.on('data', (chunk: Buffer) => { if (chunk[0] === 3) shutdown(); });
+    process.stdin.on('data', (chunk: Buffer) => { if (chunk[0] === 3) shutdown('Ctrl+C'); });
   }
 }
 

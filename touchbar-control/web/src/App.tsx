@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { MonitorIcon, PencilRulerIcon, PointerIcon, RotateCcwIcon, SendIcon } from 'lucide-react';
+import { LayoutGridIcon, MonitorIcon, PencilRulerIcon, PointerIcon, RotateCcwIcon, SendIcon } from 'lucide-react';
 import UseView from '@/components/app/UseView.tsx';
 import AppMenubar, { type UiActions } from '@/components/app/AppMenubar.tsx';
 import CommandMenu from '@/components/app/CommandMenu.tsx';
 import EditWorkspace from '@/components/app/EditWorkspace.tsx';
+import DockWorkspace from '@/components/dock/DockWorkspace.tsx';
 import { ApplyDialog, ConfigSheet, SavePresetDialog, ShortcutsDialog } from '@/components/app/Dialogs.tsx';
 import RestoreDialog from '@/components/app/RestoreDialog.tsx';
 import { Badge } from '@/components/ui/badge';
@@ -92,6 +93,7 @@ export default function App() {
         >
           <ToggleGroupItem value="use" aria-label="Use the bar"><PointerIcon />Use</ToggleGroupItem>
           <ToggleGroupItem value="edit" aria-label="Edit the layout"><PencilRulerIcon />Edit</ToggleGroupItem>
+          <ToggleGroupItem value="dock" aria-label="Configure Dock" data-mode-dock><LayoutGridIcon />Dock</ToggleGroupItem>
         </ToggleGroup>
         <div className="ml-auto flex items-center gap-2">
           {editor.mode === 'edit' && (
@@ -138,7 +140,9 @@ export default function App() {
       </header>
 
       <main className="flex min-h-0 flex-1 flex-col">
-        {editor.mode === 'use' ? (
+        {editor.mode === 'dock' ? (
+          <DockWorkspace editor={editor} />
+        ) : editor.mode === 'use' ? (
           <UseView editor={editor} />
         ) : (
           <EditWorkspace editor={editor} />

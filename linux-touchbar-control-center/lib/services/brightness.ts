@@ -55,7 +55,7 @@ export function readBrightness(device: string | null): number {
 }
 
 export function applyBrightness(device: string | null, pct: number, minimumPct: number): void {
-  if (!device) return;
+  if (!device || process.env.REACT_DRM_SANDBOX === '1') return;
   if (brightnessctlMissing) return;
   const value = Math.max(minimumPct, Math.round(pct * 100));
   execFile('brightnessctl', ['--device', device, 'set', `${value}%`],

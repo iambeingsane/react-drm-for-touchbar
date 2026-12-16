@@ -22,9 +22,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createLogger, createMessageReader, encodeMessage } from 'react-drm';
-import { BAR_LAYOUT, LEFT_LAYOUT } from '@/lib/utils/configLoader';
-import { getLayout, setLayout } from '@/lib/utils/layoutStore';
-import { layoutFromConfig, parseLayoutPatch, type BarLayout } from '@/lib/utils/layoutModel';
+import { getLayout, getSavedLayout, setLayout } from '@/lib/utils/layoutStore';
+import { parseLayoutPatch, type BarLayout } from '@/lib/utils/layoutModel';
 
 const log = createLogger('live-layout');
 
@@ -32,7 +31,10 @@ export function liveLayoutSocketPath(): string {
   return path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), 'react-drm-live.sock');
 }
 
-const saved = (): BarLayout => layoutFromConfig(BAR_LAYOUT, LEFT_LAYOUT);
+// The store's saved baseline, not a startup snapshot: configHotReload keeps it
+// in sync with the config on disk, so "editor disconnects" restores the
+// *current* config rather than the one the bar started with.
+const saved = getSavedLayout;
 const isLive = () => JSON.stringify({ ...getLayout(), pinnedLeft: null }) !== JSON.stringify(saved());
 
 type Request = { type?: unknown; patch?: unknown };

@@ -5,7 +5,7 @@
  */
 
 /** Right cluster, keyed as in app/splitted/layout.tsx's BASE_BTNS. */
-export const RIGHT_BUILT_IN = ['back', 'volume', 'brightness', 'linux', 'playpause', 'screenshot', 'snake'] as const;
+export const RIGHT_BUILT_IN = ['back', 'volume', 'brightness', 'linux', 'playpause', 'screenshot', 'snake', 'eye'] as const;
 
 /** Left panels whose buttons are id-tagged and orderable, group by group.
  *  Buttons keep their group: config orders them *within* it. */

@@ -1,12 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Box, Text, Button } from 'react-drm';
-import { MdBrightness4, MdBrightness6, MdBrightness7, MdKeyboard } from 'react-icons/md';
+import { Box } from 'react-drm';
+import { LuSunDim, LuSun, LuKeyboard } from 'react-icons/lu';
 import { BackButton } from '@/components/BackButton';
-import { SliderTrack } from '@/components/SliderTrack';
+import { MacSlider } from '@/components/MacSlider';
 import { useLayers } from '@/layers';
 import { useDisplayBrightnessControl, readBrightness, DISPLAY_DEVICE, KEYBOARD_DEVICE } from '@/lib/hooks/useBrightness';
 import { applyBrightness } from '@/lib/services/brightness';
-import { SELECTED_THEME } from '@/lib/theme';
 import type { LayerConfig } from '@/lib/routes/loadRoutes';
 
 export const layerConfig: LayerConfig = {
@@ -19,7 +18,9 @@ const TRACK_W = 700;
 
 interface BrightnessControlProps {
   value: number;
-  icon: React.ReactNode;
+  /** Small icon at the left (dim) end and larger one at the right (bright) end. */
+  leftIcon: React.ReactNode;
+  rightIcon: React.ReactNode;
   height: number;
   dragRef: React.MutableRefObject<{ x: number; v: number } | null>;
   onChange: (value: number) => void;
@@ -29,7 +30,8 @@ interface BrightnessControlProps {
 
 function BrightnessControl({
   value,
-  icon,
+  leftIcon,
+  rightIcon,
   height,
   dragRef,
   onChange,
@@ -45,31 +47,26 @@ function BrightnessControl({
     dragRef.current = { x, v: next };
   }
 
-  return (
-    <Box style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <Button
-        width={TRACK_W}
-        height={height}
-        color="transparent"
-        activeColor="transparent"
-        style={{ justifyContent: 'center', alignItems: 'center' }}
-        onTouchStart={(x) => {
-          onInteractionStart();
-          dragRef.current = { x, v: value };
-        }}
-        onTouchMove={onMove}
-        onTouchEnd={() => {
-          dragRef.current = null;
-          onInteractionEnd();
-        }}
-      >
-        <SliderTrack fill={value} width={TRACK_W} icon={icon} />
-      </Button>
+  function finishDrag() {
+    dragRef.current = null;
+    onInteractionEnd();
+  }
 
-      <Text style={{ width: 52, fontSize: 18, color: SELECTED_THEME.textSecondary }}>
-        {`${Math.round(value * 100)}%`}
-      </Text>
-    </Box>
+  return (
+    <MacSlider
+      fill={value}
+      leftIcon={leftIcon}
+      rightIcon={rightIcon}
+      trackW={TRACK_W}
+      height={height}
+      onTouchStart={(x) => {
+        onInteractionStart();
+        dragRef.current = { x, v: value };
+      }}
+      onTouchMove={onMove}
+      onTouchEnd={finishDrag}
+      onTouchCancel={finishDrag}
+    />
   );
 }
 
@@ -130,11 +127,8 @@ export default function BrightnessSliderLayer({ width, height }: { width: number
     applyBrightness(KEYBOARD_DEVICE, value, 0);
   }
 
-  const DisplayIcon = displayBrightness < 0.3
-    ? MdBrightness4
-    : displayBrightness < 0.7
-      ? MdBrightness6
-      : MdBrightness7;
+  const icon = { width: 28, height: 28 };
+  const small = { width: 23, height: 23 };
 
   return (
     <Box style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
@@ -142,7 +136,8 @@ export default function BrightnessSliderLayer({ width, height }: { width: number
       <Box style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20 }}>
         <BrightnessControl
           value={keyboardBrightness}
-          icon={<MdKeyboard style={{ width: 18, height: 18 }} fill={SELECTED_THEME.textPrimary} stroke="none" />}
+          leftIcon={<LuKeyboard style={small} stroke="#b4cbe3" />}
+          rightIcon={<LuKeyboard style={icon} stroke="#edf6ff" />}
           height={height}
           dragRef={keyboardDrag}
           onChange={updateKeyboard}
@@ -151,7 +146,8 @@ export default function BrightnessSliderLayer({ width, height }: { width: number
         />
         <BrightnessControl
           value={displayBrightness}
-          icon={<DisplayIcon style={{ width: 18, height: 18 }} fill={SELECTED_THEME.textPrimary} stroke="none" />}
+          leftIcon={<LuSunDim style={icon} stroke="#c6d5e6" />}
+          rightIcon={<LuSun style={icon} stroke="#ffe398" />}
           height={height}
           dragRef={displayDrag}
           onChange={updateDisplay}

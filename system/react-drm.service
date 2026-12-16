@@ -3,7 +3,7 @@
 # logind delay inhibitor, re-attach on resume) — the unit only adds
 # start-at-login and the logout detach (ExecStopPost), which switches the
 # device back to config 1 so the firmware fn strip comes back.
-# KillSignal: the app treats SIGINT as its shutdown signal and ignores SIGTERM.
+# KillSignal: the app handles both SIGINT and SIGTERM gracefully.
 # TimeoutStopSec covers the detach helper's ETIMEDOUT retries (the first
 # SET_CONFIG after a host config switch routinely times out and is retried).
 # Runs the COMPILED app (node dist/index.js), not the TypeScript sources — build
@@ -27,7 +27,7 @@ ExecStopPost=-%h/react-drm/system/react-drm-tb-detach
 KillSignal=SIGINT
 SuccessExitStatus=130 137 SIGINT SIGKILL
 TimeoutStartSec=180
-TimeoutStopSec=150
+TimeoutStopSec=8
 Restart=on-failure
 RestartSec=2
 

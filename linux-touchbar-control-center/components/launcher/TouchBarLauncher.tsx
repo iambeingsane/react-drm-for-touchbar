@@ -10,6 +10,9 @@ import {
   ACCENT, FONT, LETTER_SOFT, PILL_BG, PILL_BORDER, PILL_BORDER_PRESSED, PILL_PRESSED,
   PILL_RADIUS, PILL_TEXT, PILL_TEXT_DIM,
 } from '@/components/launcher/theme';
+import {
+  TAP_MAX_PX, AXIS_PX, MOM_MIN, MOM_FRICTION, MOM_STOP, clamp,
+} from '@/lib/hooks/useHScroll';
 
 // ─── Metrics (computed once; apps don't change during a run) ─────────────────
 
@@ -31,15 +34,10 @@ const CAPTION_W  = 58;  // px — letter · count chip
 const HEADER_GAP = 10;  // px — spacing around the header chips
 const CONTENT_X  = PAD + CLOSE_SZ + HEADER_GAP + CAPTION_W + HEADER_GAP;
 
-const TAP_MAX_PX    = 10;   // px — max total travel to still count as a tap
 const LONG_PRESS_MS = 300;  // ms — hold before a swipe engages the alphabet wave
 const SLOP_PX       = 8;    // px — move beyond this before the hold cancels
 const ALPHA_PX   = 70;   // px — a flick from the filtered menu must reach this far
 const ALPHA_MS   = 240;  // px — …this fast to re-enter the alphabet wave
-const AXIS_PX    = 12;   // px — travel past which we commit to an axis
-const MOM_MIN      = 0.5; // px/frame — release velocity to start momentum
-const MOM_FRICTION = 0.92;
-const MOM_STOP     = 0.18;
 const JUMP_PAD     = 18;  // px — reveal the section this far from the left edge
 const BUFFER_PX    = 180; // px — virtualization overscan each side
 const ALPHA_DIM    = 0.18; // opacity of the app row while the wave is up
@@ -60,8 +58,6 @@ for (let i = 0; i < APPS.length; i++) {
   const l = letterForName(NAMES[i]);
   if (l !== -1 && !FIRST_BY_LETTER.has(l)) FIRST_BY_LETTER.set(l, i);
 }
-
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** Largest index whose left edge is ≤ `world` in a widths prefix array. */
 function indexAt(prefix: number[], world: number): number {

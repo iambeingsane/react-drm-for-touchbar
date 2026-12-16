@@ -89,6 +89,7 @@ export default function AppMenubar({ editor, ui }: { editor: Editor; ui: UiActio
             <MenubarItem onSelect={() => editor.setMode(editor.mode === 'edit' ? 'use' : 'edit')}>
               {editor.mode === 'edit' ? 'Use the bar' : 'Edit the layout'} <MenubarShortcut>E</MenubarShortcut>
             </MenubarItem>
+            <MenubarItem onSelect={() => editor.setMode('dock')} data-menu-dock>Dock settings</MenubarItem>
             <MenubarItem disabled={!editor.layout} onSelect={ui.openConfig}>Config…</MenubarItem>
             <MenubarCheckboxItem
               checked={editor.live.enabled}

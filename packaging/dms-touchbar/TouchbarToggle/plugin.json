@@ -1,0 +1,12 @@
+{
+    "id": "touchbarToggle",
+    "name": "Touch Bar",
+    "description": "Start, stop or restart the T2 Touch Bar and its display driver",
+    "version": "1.1.0",
+    "author": "react-drm contributors",
+    "type": "widget",
+    "capabilities": ["control-center"],
+    "component": "./TouchbarToggleWidget.qml",
+    "icon": "touch_app",
+    "permissions": ["process"]
+}

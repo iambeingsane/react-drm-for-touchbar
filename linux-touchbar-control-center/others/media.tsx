@@ -228,7 +228,7 @@ function MediaBar({ width, height }: { width: number; height: number }) {
     process.stdin.resume();
 
     const handler = (chunk: Buffer) => {
-      if (chunk[0] === 3) process.exit(0); // Ctrl+C
+      if (chunk[0] === 3) process.kill(process.pid, 'SIGINT'); // Ctrl+C
 
       // Arrow keys: ESC [ A/B/C/D
       if (chunk.length === 3 && chunk[0] === 27 && chunk[1] === 91) {

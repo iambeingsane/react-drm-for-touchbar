@@ -1,0 +1,4 @@
+# Insomnia may switch the CPU power mode and back — nothing else.
+# Install: install this file as /etc/sudoers.d/insomnia (root, 0440), after
+# installing the helper at /usr/local/sbin/insomnia-power (root, 0755).
+%wheel ALL=(root) NOPASSWD: /usr/local/sbin/insomnia-power save, /usr/local/sbin/insomnia-power restore

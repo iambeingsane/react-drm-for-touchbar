@@ -1,0 +1,19 @@
+[Unit]
+Description=Insomnia — stay-awake sessions (blocks lid-close sleep on request)
+# Runs as the user; the systemd-inhibit child it spawns holds the actual lock.
+# The bar (root) talks to %t/…/insomnia.sock in $XDG_RUNTIME_DIR.
+
+[Service]
+ExecStart=/usr/bin/node %h/react-drm/insomnia/dist/daemon.js
+# Runs after the daemon stops for ANY reason — SIGKILL included — and undoes
+# everything the crash journal still records (display, keyboard light, mute,
+# frozen apps, CPU mode) plus any leftover systemd-inhibit child.
+ExecStopPost=/usr/bin/node %h/react-drm/insomnia/dist/recover.js
+Restart=on-failure
+# SIGTERM stops the session cleanly: inhibitor released, journal cleared,
+# socket file removed.
+KillSignal=SIGTERM
+TimeoutStopSec=5
+
+[Install]
+WantedBy=default.target

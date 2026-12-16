@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { readConfig, writeConfig } from './configEngine';
+import { readConfig, writeConfig, restartService } from './configEngine';
+import type { Run } from './configEngine';
 import type { JsonValue } from './configEngine';
 
 const BLUEPRINT = path.join(__dirname, '..', '..', 'linux-touchbar-control-center', 'config.blueprint.ts');
@@ -251,4 +252,86 @@ test('LEFT_LAYOUT reorders a group and gains a new page, including under `as con
     assert.deepEqual(left.browser, { tabs: ['closeTab', 'newTab'] });
     assert.ok(left.vscode.edit.length > 0, 'untouched groups survive');
   });
+});
+
+// ---------------------------------------------------------------------------
+// restartService — the Apply path. Never touches a real systemd: every case
+// injects a fake runner, so no test can restart the bar.
+// ---------------------------------------------------------------------------
+
+/** Builds a fake runner from a map of command -> exit code. */
+function fakeRun(codes: Record<string, number>): { run: Run; calls: string[] } {
+  const calls: string[] = [];
+  const run: Run = async cmd => {
+    calls.push(cmd);
+    const code = codes[cmd] ?? 0;
+    return { code, stdout: '', stderr: code === 0 ? '' : `denied: ${cmd}` };
+  };
+  return { run, calls };
+}
+
+const SYSTEM_EXISTS = 'systemctl cat react-drm.service';
+const SYSTEM_RESTART = 'systemctl restart react-drm.service';
+const SYSTEM_RESTART_SUDO = 'sudo -n systemctl restart react-drm.service';
+const USER_EXISTS = 'systemctl --user cat react-drm.service';
+const USER_RESTART = 'systemctl --user restart react-drm.service';
+
+test('restartService: system unit + polkit succeeds with a bare systemctl', async () => {
+  const { run, calls } = fakeRun({ [SYSTEM_EXISTS]: 0, [SYSTEM_RESTART]: 0 });
+  const r = await restartService(run);
+  assert.equal(r.ok, true);
+  assert.match(r.message, /system unit/);
+  // sudo must not be attempted when polkit already worked.
+  assert.ok(!calls.includes(SYSTEM_RESTART_SUDO), 'did not fall through to sudo');
+});
+
+test('restartService: system unit, polkit denied, sudo succeeds', async () => {
+  const { run } = fakeRun({ [SYSTEM_EXISTS]: 0, [SYSTEM_RESTART]: 1, [SYSTEM_RESTART_SUDO]: 0 });
+  const r = await restartService(run);
+  assert.equal(r.ok, true);
+  assert.match(r.message, /via sudo/);
+});
+
+test('restartService: system unit, both denied — says so instead of blaming the user unit', async () => {
+  const { run, calls } = fakeRun({ [SYSTEM_EXISTS]: 0, [SYSTEM_RESTART]: 1, [SYSTEM_RESTART_SUDO]: 1 });
+  const r = await restartService(run);
+  assert.equal(r.ok, false);
+  // The old code fell through to `systemctl --user` and returned
+  // "Failed to restart react-drm.service: Unit react-drm.service not found.",
+  // which is false — the system unit exists and exists right there.
+  assert.doesNotMatch(r.message, /Unit react-drm\.service not found/);
+  assert.match(r.message, /system service/);
+  assert.match(r.message, /install-recovery\.sh/);
+  assert.match(r.message, /sudo systemctl restart react-drm/);
+  // and it must not have tried the user unit at all
+  assert.ok(!calls.includes(USER_RESTART), 'did not fall through to a non-existent user unit');
+});
+
+test('restartService: user unit when there is no system unit', async () => {
+  const { run } = fakeRun({ [SYSTEM_EXISTS]: 1, [USER_EXISTS]: 0, [USER_RESTART]: 0 });
+  const r = await restartService(run);
+  assert.equal(r.ok, true);
+  assert.match(r.message, /user unit/);
+});
+
+test('restartService: user unit exists but the restart fails — reports that unit', async () => {
+  const { run } = fakeRun({ [SYSTEM_EXISTS]: 1, [USER_EXISTS]: 0, [USER_RESTART]: 1 });
+  const r = await restartService(run);
+  assert.equal(r.ok, false);
+  assert.match(r.message, /user service/);
+});
+
+test('restartService: neither unit exists', async () => {
+  const { run } = fakeRun({ [SYSTEM_EXISTS]: 1, [USER_EXISTS]: 1 });
+  const r = await restartService(run);
+  assert.equal(r.ok, false);
+  assert.match(r.message, /no react-drm service found/);
+});
+
+test('restartService: every command gets a timeout', async () => {
+  const timeouts: number[] = [];
+  const run: Run = async (_cmd, timeoutMs) => { timeouts.push(timeoutMs); return { code: 1, stdout: '', stderr: '' }; };
+  await restartService(run);
+  assert.ok(timeouts.length > 0, 'ran at least one command');
+  assert.ok(timeouts.every(t => t > 0), `every command has a timeout, got ${JSON.stringify(timeouts)}`);
 });

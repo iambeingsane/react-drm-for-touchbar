@@ -378,7 +378,7 @@ check_deploy_files() {
   # 99-react-drm.rules is generated (gitignored): this t2linux installer copies
   # its profile rules file into the canonical name the service steps use.
   cp -f "$REPO_ROOT/system/99-react-drm-t2linux.rules" "$REPO_ROOT/system/99-react-drm.rules"
-  for file in package.json package-lock.json system/99-react-drm.rules system/react-drm.service system/react-drm-tb-detach system/react-drm-uinput.conf; do
+  for file in package.json package-lock.json system/99-react-drm.rules system/react-drm.service system/react-drm-tb-detach system/react-drm-uinput.conf insomnia/package.json insomnia/systemd/insomnia.service; do
     [[ -r "$REPO_ROOT/$file" ]] || fail "required deployment file is missing or unreadable: $file"
   done
   [[ -x "$REPO_ROOT/system/react-drm-tb-detach" ]] ||
@@ -581,7 +581,8 @@ print_analysis() {
   analysis_value "Units to disable" "${ANALYSIS_CONFLICTING_UNITS[*]:-none}"
   analysis_value "Conflicting processes" "${#ANALYSIS_CONFLICTING_PROCESSES[@]}"
   analysis_value "Touch Bar editor" "touchbar-control user service, http://127.0.0.1:3100"
-  analysis_value "Recovery services" "$([[ $WITH_RECOVERY -eq 1 ]] && printf 'install (root: react-drm-recover, touchbar-recover, touchbar-watchdog)' || printf 'not installed (add with --with-recovery)')"
+  analysis_value "Insomnia service" "insomnia user service, ~/.local/bin/insomnia CLI"
+  analysis_value "Recovery services" "$([[ $WITH_RECOVERY -eq 1 ]] && printf 'install (root: react-drm-recover, touchbar-recover, touchbar-watchdog, insomnia-power)' || printf 'not installed (add with --with-recovery)')"
 
   [[ $NEEDS_RELOGIN -eq 0 ]] || warn "A logout and login will be required before react-drm can start"
   if [[ ${#ANALYSIS_CONFLICTING_PROCESSES[@]} -gt 0 ]]; then
@@ -760,6 +761,7 @@ build_project() {
   (cd "$REPO_ROOT/config-gui" && npm run build)
   verify_electron_binary
   build_touchbar_control
+  build_insomnia
 }
 
 # touchbar-control is its own npm project (React 19 + Vite), kept out of the
@@ -769,6 +771,15 @@ build_touchbar_control() {
   (cd "$REPO_ROOT/touchbar-control" && npm ci)
   info "Building touchbar-control"
   (cd "$REPO_ROOT/touchbar-control" && npm run build)
+}
+
+# insomnia is a pure-TypeScript user daemon and CLI (stay-awake sessions).
+build_insomnia() {
+  info "Installing insomnia dependencies"
+  (cd "$REPO_ROOT/insomnia" && npm ci)
+  info "Building insomnia"
+  (cd "$REPO_ROOT/insomnia" && npm run build)
+  chmod +x "$REPO_ROOT/insomnia/dist/cli.js"
 }
 
 install_touchbar_control_service() {
@@ -811,6 +822,43 @@ install_touchbar_control_launcher() {
   info "Installing touchbar-control launcher"
   install -Dm0644 "$REPO_ROOT/system/touchbar-control.desktop" \
     "$HOME/.local/share/applications/touchbar-control.desktop"
+}
+
+install_insomnia_service() {
+  local service_dir service_file temporary_file daemon_q recover_q bin_dir cli_target cli_link
+  service_dir="$HOME/.config/systemd/user"
+  service_file="$service_dir/insomnia.service"
+  daemon_q=$(systemd_escape_path "$REPO_ROOT/insomnia/dist/daemon.js")
+  recover_q=$(systemd_escape_path "$REPO_ROOT/insomnia/dist/recover.js")
+
+  info "Installing insomnia user service"
+  install -d -m 0755 "$service_dir"
+  temporary_file=$(mktemp --suffix=.service "$service_dir/insomnia-install.XXXXXX")
+  if ! awk -v daemon="$daemon_q" -v recover="$recover_q" '
+    /^ExecStart=/ { print "ExecStart=/usr/bin/node " daemon; next }
+    /^ExecStopPost=/ { print "ExecStopPost=/usr/bin/node " recover; next }
+    { print }
+  ' "$REPO_ROOT/insomnia/systemd/insomnia.service" >"$temporary_file"; then
+    rm -f "$temporary_file"
+    fail "unable to generate the insomnia user service"
+  fi
+  chmod 0644 "$temporary_file"
+  if ! systemd-analyze --user verify "$temporary_file"; then
+    rm -f "$temporary_file"
+    fail "the generated insomnia user service is invalid"
+  fi
+  mv -f "$temporary_file" "$service_file"
+  systemctl --user daemon-reload
+  systemctl --user enable --now insomnia.service
+
+  # Symlink ~/.local/bin/insomnia -> insomnia/dist/cli.js
+  bin_dir="$HOME/.local/bin"
+  install -d -m 0755 "$bin_dir"
+  cli_target="$REPO_ROOT/insomnia/dist/cli.js"
+  cli_link="$bin_dir/insomnia"
+  ln -sfn "$cli_target" "$cli_link"
+  chmod +x "$cli_target"
+  info "insomnia CLI installed to $cli_link"
 }
 
 # Opt-in (./install.sh install --with-recovery): root services that re-run
@@ -985,12 +1033,14 @@ phase_deploy() {
   configure_user_groups
   install_udev_rules
   install_user_service
+  install_insomnia_service
   install_config_gui_launcher
   install_touchbar_control_service
   install_touchbar_control_launcher
   [[ $WITH_RECOVERY -eq 1 ]] && install_recovery_hooks
   info "Deployment completed successfully"
   info "Touch Bar editor: http://127.0.0.1:3100 (\"Touch Bar Control\" in your applications)"
+  info "Insomnia stay-awake: ~/.local/bin/insomnia (user service active)"
   if [[ $NEEDS_RELOGIN -eq 1 ]]; then
     warn "Log out of the desktop session and log back in to activate the video and input group memberships"
     warn "react-drm will start automatically after the next login"
