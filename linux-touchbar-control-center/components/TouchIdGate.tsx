@@ -1,21 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Box, easings, motion, MotionValues, Text, useSpringValue, addFluidObserver, removeFluidObserver } from 'react-drm';
-import type { FluidEvent, MotionTransitionProp } from 'react-drm';
-import { useUnlockStatus } from '@/lib/hooks/useUnlockStatus';
-import { FaArrowRightLong } from 'react-icons/fa6';
-import { MdOutlineFingerprint } from 'react-icons/md';
-import { SELECTED_THEME } from '@/lib/theme';
+import { animated, Box, easings, useSpringValue, addFluidObserver, removeFluidObserver } from 'react-drm';
+import type { FluidEvent } from 'react-drm';
+import { useTouchIdPrompt } from '@/lib/hooks/useTouchIdStatus';
+import { TouchIdGlassIndicator } from './TouchIdGlassIndicator';
 
-const ICON_SIZE = 30;
-const FINGER_ICON_SIZE = 45;
 const TOUCH_ID_WIDTH = 100;
+export const TOUCH_ID_ENTER_MS = 260;
+export const TOUCH_ID_EXIT_MS = 300;
 
-const TRANSITION: MotionTransitionProp = { duration: 100, ease: easings.easeInOutQuad, repeatDelay: 10 };
-const LOADING_TRANSITION: MotionTransitionProp = { duration: 500 ,repeat:1 };
-
-const FAIL_UNLOCK_CUSTOMIZE_OF_FINGER: MotionValues = { left: [-5, 0, 5, 0, -5, 0, 5, 0, -5, 0], rotate: [-20, 0, 20, 0, 20, 0, 20, 0, 20, 0] };
-const LOADING_UNLOCK_CUSTOMIZE_OF_FINGER: MotionValues = { opacity: [1, 0, 1, 0, 1, 0, 1] };
-const SUCCESS_UNLOCK_CUSTOMIZE_OF_FINGER: MotionValues = { top: [-8, 1, 3, -3, -1, 2, -1, -1, 1, 0] };
+export function touchIdTransition(entering: boolean) {
+  return {
+    duration: entering ? TOUCH_ID_ENTER_MS : TOUCH_ID_EXIT_MS,
+    ease: entering ? easings.easeOutCubic : easings.easeInOutQuad,
+  };
+}
 
 export interface TouchIdDeductInfo {
   /** true while the fingerprint block is active (deducting width). */
@@ -26,15 +24,8 @@ export interface TouchIdDeductInfo {
   liveDeduct: number;
 }
 
-function CustomizeMap(status?: 'success' | 'fail' | 'loading' | undefined): { animation?: MotionValues; style: { color: string } } {
-  if (status === 'success') return { animation: SUCCESS_UNLOCK_CUSTOMIZE_OF_FINGER, style: { color: SELECTED_THEME.success } };
-  if (status === 'fail') return { animation: FAIL_UNLOCK_CUSTOMIZE_OF_FINGER, style: { color: SELECTED_THEME.error } };
-  if (status === 'loading') return { animation: LOADING_UNLOCK_CUSTOMIZE_OF_FINGER, style: { color: SELECTED_THEME.primary } };
-  return { style: { color: SELECTED_THEME.textPrimary } };
-}
-
 /**
- * The Touch ID unlock fingerprint block + stuck-prompt overlay. It does NOT
+ * The passive Touch ID fingerprint prompt. It does NOT
  * render the page slot — it reports the width it's deducting (and whether it's
  * active) through `onDeduct` so the layout can size its own children column
  * alongside it. Renders as a fragment so its children stay direct siblings of
@@ -45,24 +36,20 @@ export function TouchIdGate({ width, height, onDeduct }: {
   height: number;
   onDeduct?: (info: TouchIdDeductInfo) => void;
 }) {
-  const unlockStatus = useUnlockStatus();
-  const [hideMe, setHideMe] = useState(true);
-
+  const prompt = useTouchIdPrompt();
+  const active = prompt !== 'idle';
+  const tone = prompt === 'matched' ? 'match' : prompt === 'failed' ? 'no-match'
+    : active ? 'waiting' : 'unknown';
+  // The same spring drives the pill and the page's live width deduction.
+  // Waiting/pending and the actual verdict share this one width animation.
+  // The display state owns the bounded window and alone decides when to close.
+  const TOUCH_BLOCK_WIDTH = active ? TOUCH_ID_WIDTH : 0;
+  const deductSpring = useSpringValue(0);
+  const [liveDeduct, setLiveDeduct] = useState(0);
   useEffect(() => {
-    if (unlockStatus.isActive) {
-      setHideMe(false);
-    }
-  }, [unlockStatus.isActive]);
-
-  // Live spring for the touch block's deducted width — bridges the per-frame
-  // spring value up to onDeduct so the layout's children column can re-lay
-  // out mid-animation, not just snap to the final value.
-  const TOUCH_BLOCK_WIDTH = unlockStatus.isActive ? TOUCH_ID_WIDTH : 0;
-  const deductSpring = useSpringValue(TOUCH_BLOCK_WIDTH, { delay: unlockStatus.isActive ? 0 : 1000, config: { duration: 400, easing: easings.easeInBack } });
-  const [liveDeduct, setLiveDeduct] = useState(TOUCH_BLOCK_WIDTH);
-  useEffect(() => {
-    deductSpring.start(TOUCH_BLOCK_WIDTH, { delay: unlockStatus.isActive ? 0 : 1000 });
-  }, [TOUCH_BLOCK_WIDTH, deductSpring]);
+    const { duration, ease } = touchIdTransition(active);
+    void deductSpring.start({ to: TOUCH_BLOCK_WIDTH, config: { duration, easing: ease } });
+  }, [TOUCH_BLOCK_WIDTH, deductSpring, active]);
   useEffect(() => {
     const obs: { eventObserved(e: FluidEvent<number>): void } = {
       eventObserved(e) {
@@ -76,66 +63,22 @@ export function TouchIdGate({ width, height, onDeduct }: {
   // fires on real transitions/frames, not on every parent render.
   const prev = useRef<TouchIdDeductInfo>({ active: false, blockWidth: 0, liveDeduct: 0 });
   useEffect(() => {
-    const info: TouchIdDeductInfo = { active: unlockStatus.isActive, blockWidth: TOUCH_BLOCK_WIDTH, liveDeduct };
+    const info: TouchIdDeductInfo = { active: active, blockWidth: TOUCH_BLOCK_WIDTH, liveDeduct };
     const p = prev.current;
     if (info.active !== p.active || info.blockWidth !== p.blockWidth || info.liveDeduct !== p.liveDeduct) {
       prev.current = info;
       onDeduct?.(info);
     }
-  }, [unlockStatus.isActive, TOUCH_BLOCK_WIDTH, liveDeduct, onDeduct]);
+  }, [active, TOUCH_BLOCK_WIDTH, liveDeduct, onDeduct]);
 
-  const touchBlock = !hideMe ? (
-    <motion.Box
-      initial={{ width: TOUCH_BLOCK_WIDTH }}
-      animate={{ width: [TOUCH_BLOCK_WIDTH] }}
-      onKeyframeComplete={() => {
-        if (!unlockStatus.isActive) {
-          setHideMe(true);
-        }
-      }}
-      transition={{ duration: 800, ease: easings.easeOutCubic, delay: unlockStatus.isActive ? 0 : 1000 }}
-      style={{
-        alignSelf: 'flex-end',
-        height, justifyContent: 'flex-end', overflow: 'hidden',
-      }}
-    >
-      <Box style={{ gap: 2, paddingHorizontal: 10, alignItems: 'center' }}>
-        <Box style={{ alignItems: 'center', paddingBottom: 2 }}>
-          <motion.Box
-            key={'' + unlockStatus.status + unlockStatus.tries}
-            initial={{ rotate: 0, left: 0 }}
-            animate={CustomizeMap(unlockStatus.status).animation}
-            animateOnMount={true}
-            transition={unlockStatus.status === 'loading' ? LOADING_TRANSITION : TRANSITION}
-            style={{ position: 'relative', width: FINGER_ICON_SIZE, height: FINGER_ICON_SIZE }}
-          >
-            {<MdOutlineFingerprint style={{ width: FINGER_ICON_SIZE, height: FINGER_ICON_SIZE, opacity: 0.7 }} fill={CustomizeMap(unlockStatus.status).style.color} stroke="none" />}
-          </motion.Box>
-          <Text style={{ fontSize: 15, opacity: 0.7 }}> </Text>
-        </Box>
-        <motion.Box
-          style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}
-          animate={{ left: [0, 10, 0] }}
-          transition={{ duration: 1000, ease: easings.easeInOutQuad, repeat: Infinity, repeatDelay: 0 }}
-        >
-          <FaArrowRightLong style={{ width: ICON_SIZE, height: ICON_SIZE }} fill={SELECTED_THEME.textPrimary} stroke="none" />
-        </motion.Box>
-      </Box>
-    </motion.Box>
-  ) : null;
-
-  // const message = unlockStatus.message ? (
-  //   <Box style={{ height, width, position: 'absolute', left: 0, display: 'flex', justifyContent: 'center', backgroundColor: '#000000dd', zIndex: 9999999999999, borderRadius: 10 }}>
-  //     <Text>
-  //       Touch ID is stuck. Please try again.
-  //     </Text>
-  //   </Box>
-  // ) : null;
-
+  if (!active && liveDeduct <= 0) return null;
   return (
-    <>
-      {/* {message} */}
-      {touchBlock}
-    </>
+    <animated.Box width={deductSpring}
+      style={{ alignSelf: 'flex-end', height, justifyContent: 'flex-end', overflow: 'hidden',
+        opacity: deductSpring.to(n => Math.max(0, Math.min(1, n / TOUCH_ID_WIDTH))) }}>
+      <Box style={{ width: TOUCH_ID_WIDTH, height, alignItems: 'center', justifyContent: 'center' }}>
+        <TouchIdGlassIndicator state={tone} barHeight={height} />
+      </Box>
+    </animated.Box>
   );
 }

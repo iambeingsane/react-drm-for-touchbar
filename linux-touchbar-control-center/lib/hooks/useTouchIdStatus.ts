@@ -1,91 +1,57 @@
 import { useEffect, useState } from 'react';
-import dbus, { MessageBus } from 'dbus-next';
 import { openBus } from '@/lib/utils/dbusSafe';
+import { subscribeSystemLock } from '@/lib/lock/store';
+import { createTouchIdDisplay } from '../services/touchIdDisplayState';
+import { watchTouchIdPrompt } from '../services/touchIdPrompt';
 
-// State broadcast by the T2 Touch ID bridge (apps/t2-touchid) on the system
-// bus while fprintd is asking for a finger. 'idle' means no prompt is active.
-export type TouchIdState = 'idle' | 'waiting' | 'scanning' | 'matched' | 'retry' | 'failed';
+// Only the passive prompt and the optional, validated daemon-authored result
+// can enter this store. A vanished prompt is not an authentication result.
+export type TouchIdState = 'idle' | 'waiting' | 'pending' | 'scanning' | 'matched' | 'retry' | 'failed';
 
-const NAME = 'org.kait2en.TouchId';
-const PATH = '/org/kait2en/TouchId';
-const IFACE = 'org.kait2en.TouchId';
-
-// The bridge emits a bare signal without an object server, so introspection
-// would find nothing. Hand the proxy the interface XML directly, the same way
-// useMediaPlayers copes with players that answer Introspect() with an empty
-// node.
-const INTROSPECTION = `<node>
-  <interface name="org.kait2en.TouchId">
-    <signal name="Changed">
-      <arg name="state" type="s"/>
-    </signal>
-  </interface>
-</node>`;
-
-const KNOWN: TouchIdState[] = ['idle', 'waiting', 'scanning', 'matched', 'retry', 'failed'];
-function normalize(raw: string): TouchIdState {
-  return (KNOWN as string[]).includes(raw) ? (raw as TouchIdState) : 'idle';
-}
-
-// One shared D-Bus subscription for every consumer, refcounted so the bus
-// connection is only open while someone is subscribed — mirrors the
-// SystemLockStore pattern so the lock page and the root-layout gate can never
-// drift (each consuming its own bus/subscription would otherwise double-count
-// retry tries in whichever store derived from them).
 class TouchIdStore {
-  private listeners = new Set<(s: TouchIdState) => void>();
+  private listeners = new Set<(state: TouchIdState) => void>();
   private current: TouchIdState = 'idle';
-  private bus: MessageBus | null = null;
-  private iface: { on(name: 'Changed', cb: (s: string) => void): void; removeListener(name: 'Changed', cb: (s: string) => void): void } | null = null;
-  private starting = false;
+  private stopWatching: (() => void) | undefined;
+
+  private start(): () => void {
+    const display = createTouchIdDisplay(state => {
+      this.current = state;
+      for (const subscriber of this.listeners) {
+        try { subscriber(state); } catch { /* one subscriber cannot stop the watcher */ }
+      }
+    });
+    const stopSession = subscribeSystemLock(state => display.sessionChanged(state.sessionId));
+    const stopPrompt = watchTouchIdPrompt(
+      () => openBus('system', 'touchid'),
+      state => display.prompt(state === 'waiting'),
+      { onSourceReset: display.sourceReset },
+    );
+    return () => {
+      display.stop();
+      stopPrompt();
+      stopSession();
+    };
+  }
 
   get(): TouchIdState {
     return this.current;
   }
 
-  subscribe(listener: (s: TouchIdState) => void): () => void {
+  subscribe(listener: (state: TouchIdState) => void): () => void {
     this.listeners.add(listener);
     listener(this.current);
-    this.ensureStarted();
+    this.stopWatching ??= this.start();
     return () => {
       this.listeners.delete(listener);
-      if (this.listeners.size === 0) this.stop();
+      if (this.listeners.size !== 0) return;
+      this.stopWatching?.();
+      this.stopWatching = undefined;
+      this.current = 'idle';
     };
-  }
-
-  private emit(state: TouchIdState): void {
-    this.current = state;
-    for (const l of this.listeners) {
-      try { l(state); } catch { /* a subscriber must not kill the watcher */ }
-    }
-  }
-
-  private ensureStarted(): void {
-    if (this.iface || this.starting) return;
-    this.starting = true;
-    const bus = openBus('system', 'touchid');
-    this.bus = bus;
-    void bus.getProxyObject(NAME, PATH, INTROSPECTION)
-      .then(obj => {
-        if (!this.bus) return; // stopped mid-start
-        const iface = obj.getInterface(IFACE);
-        this.iface = iface;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (iface as any).on('Changed', (raw: string) => this.emit(normalize(raw)));
-      })
-      .catch(() => { /* No bridge or no system bus: stays idle */ })
-      .finally(() => { this.starting = false; });
-  }
-
-  private stop(): void {
-    if (this.iface) { this.iface.removeListener('Changed', () => {}); this.iface = null; }
-    this.bus?.disconnect();
-    this.bus = null;
-    this.current = 'idle';
   }
 }
 
-/** Shared instance for every consumer. */
+/** Lock and unlocked pages share one connection while the indicator is visible. */
 export const touchIdStore = new TouchIdStore();
 
 export function useTouchIdPrompt(): TouchIdState {

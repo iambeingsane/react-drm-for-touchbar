@@ -31,6 +31,24 @@ Motion and control proportions are adapted from
 [One More Think's Liquid Glass](https://github.com/bilalgursen/liquid-glass);
 the Touch Bar implementation uses the native renderer, not WebGL.
 
+## Fingerprint feedback
+
+On supported T2 Linux setups, the Touch Bar shows a neutral fingerprint icon
+when the system requests a fingerprint. After contact, the same icon stays
+visible for up to 3 seconds. If a verified result arrives, that icon turns green
+with a check for a match, or red with an X for a definite non-match. Without a
+result it fades out neutrally. A cancelled prompt or session change never
+creates a result. This does not change fingerprint verification or unlock
+anything.
+
+**A compatible local verdict provider is optional and is not part of this
+repository or its installer.** Without one, or on an ordinary user-service
+installation without access to its private result, fingerprint feedback is
+neutral only. The Touch Bar reads the standard prompt passively; it never
+starts a fingerprint scan. Preview does not read live fingerprint prompts or
+results. Do not change authentication settings, service privileges, or
+permissions to enable the colors.
+
 ## Touch Bar Config (desktop editor)
 
 ![Touch Bar Config launcher: Edit the touch bar's config.ts](packaging/previews/touch-bar-config.png)

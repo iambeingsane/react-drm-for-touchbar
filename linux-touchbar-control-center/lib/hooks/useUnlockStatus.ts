@@ -32,6 +32,7 @@ function reduce(prev: UnlockStatus, s: TouchIdState): UnlockStatus {
         status: undefined,
         message: prev.status === 'loading' ? 'Touch ID is stuck. Please try again.' : undefined,
       };
+    case 'pending':
     case 'scanning':
       return { ...prev, status: 'loading', isActive: true };
     case 'matched':

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Box, easings, motion } from 'react-drm';
+import { Box, motion } from 'react-drm';
 import { ESC_KEY, DOCK, FN_LAYER, CUSTOM_LAYER, THEME } from '@/lib/utils/configLoader';
 import { EscKey } from '@/components/EscKey';
 import { SafeArea } from '@/components/SafeArea';
@@ -9,7 +9,7 @@ import { usePomodoroEngine } from '@/lib/hooks/usePomodoro';
 import { useLayerToggle } from '@/lib/hooks/useLayerToggle';
 import { useSystemLockNavigation } from '@/lib/hooks/useSystemLockNavigation';
 import type { LayoutChildren } from '@/lib/routes/loadRoutes';
-import { TouchIdGate, type TouchIdDeductInfo } from '@/components/TouchIdGate';
+import { touchIdTransition, TouchIdGate, type TouchIdDeductInfo } from '@/components/TouchIdGate';
 import { go } from '@/lib/routes/router-registry';
 
 // No layoutConfig/initial here anymore — app/page.tsx (this segment's own
@@ -64,7 +64,7 @@ export default function RootLayout({ width, height, children, current }: {
           <motion.Box
             initial={{ width: layerW - deduct.blockWidth }}
             animate={{ width: layerW -  deduct.blockWidth  }}
-            transition={{ duration: [400, 400], ease: easings.easeInBack, delay: deduct.active ? 0 :isLocked?0: 1000 }}
+            transition={touchIdTransition(deduct.active)}
             style={{width:isLocked?layerW:undefined, height: h, overflow: 'hidden' }}
           >
             {children(layerW -(isLocked?0: deduct.liveDeduct), h)}
